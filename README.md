@@ -14,7 +14,7 @@ The current implementation follows the public technical specification in [docs/S
 - C FFI surface with examples for C, C++, C#, Python (`ctypes`), and Rust
 - unit, integration, and shared-library smoke tests
 
-Desktop clients now live in the separate [MOSH](https://github.com/redstone-md/mosh) repository, which consumes `MOSS` through the shared runtime and a Git submodule pin for compatibility.
+Desktop clients now live in the separate [Mosh](https://github.com/redstone-md/mosh-flutter) repository, which consumes `MOSS` through the shared runtime and a Git submodule pin for compatibility.
 
 ## Repository role
 
@@ -154,7 +154,7 @@ BLAKE2s hash chain. See [docs/API.md](docs/API.md#telemetry-privacy-preserving-n
 
 - The repository is public-ready as a runtime/core project.
 - NAT traversal and relay fallback are implemented and tested, but network behavior still depends on real-world topology.
-- Public client-facing UX issues should go to [MOSH](https://github.com/redstone-md/mosh).
+- Public client-facing UX issues should go to [Mosh](https://github.com/redstone-md/mosh-flutter).
 
 ## Local integration example
 

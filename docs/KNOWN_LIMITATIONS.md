@@ -135,4 +135,4 @@ This document exists to keep repository claims aligned with current runtime beha
 ## Client applications
 
 - `MOSS` is the runtime and shared-library repository.
-- Desktop chat UX now lives in [MOSH](https://github.com/redstone-md/mosh), which evolves separately.
+- Desktop chat UX now lives in [Mosh](https://github.com/redstone-md/mosh-flutter), which evolves separately.
