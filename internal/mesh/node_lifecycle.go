@@ -260,7 +260,7 @@ func (n *Node) Start() int32 {
 	if ln != nil {
 		listenAddrStr = ln.Addr().String()
 	}
-	n.natProfile.Store(n.profiler.Detect(listenAddrStr))
+	n.setNATProfile(n.profiler.Detect(listenAddrStr))
 	n.portMapper = nil
 	// Loops that call n.wg.Done(): acceptUDPLoop, dispatchLoop, bootstrapLoop,
 	// maintenanceLoop, and — when the plain or masqueraded TCP ear is up —

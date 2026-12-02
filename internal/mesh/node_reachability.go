@@ -93,7 +93,7 @@ func (n *Node) refreshNATClassification(timeout time.Duration) bool {
 	if classified.Type != nat.TypeSymmetric {
 		return false
 	}
-	n.natProfile.Store(classified)
+	n.setNATProfile(classified)
 	return true
 }
 
@@ -267,7 +267,7 @@ func (n *Node) applyObservation(observed string, deadline time.Time, mapping boo
 			profile = n.profiler.WithBindingObservations(profile, n.recentBindingWindow())
 		}
 	}
-	if requiresReachabilityConfirmation(observed) {
+	if requiresReachabilityConfirmation(observed) && !n.config.NAT.AssumePublicReachable {
 		if shouldRecheckPublicReachability(previous, profile) {
 			// The bindings drifted after inbound reachability was already
 			// confirmed — symmetric NATs jitter ports per mapping, so a lone
@@ -292,7 +292,7 @@ func (n *Node) applyObservation(observed string, deadline time.Time, mapping boo
 	// private local interface is carrier/provider NAT (CGNAT) — it must not be
 	// labelled public nor become a supernode.
 	profile = n.labelExternalReachability(profile, observed)
-	n.natProfile.Store(profile)
+	n.setNATProfile(profile)
 	if profile.ExternalAddress != previous.ExternalAddress || profile.Type != previous.Type || profile.PublicReachable != previous.PublicReachable {
 		n.broadcastPeerAnnouncement(n.localKnownPeer(), "")
 	}
@@ -473,4 +473,15 @@ func (n *Node) hasReachabilityProbePeers() bool {
 // mapping without the node actually losing inbound reach.
 func shouldRecheckPublicReachability(previous, profile nat.Profile) bool {
 	return previous.PublicReachable && !profile.PublicReachable && profile.Type == nat.TypeSymmetric
+}
+
+// setNATProfile publishes the node's NAT profile. With NAT.AssumePublicReachable
+// the node always reports itself public and reachable, so it serves overlay
+// records and relays without an inbound probe confirming it; the rest of the
+// profile (external address, binding observations) still comes from evidence.
+func (n *Node) setNATProfile(profile nat.Profile) {
+	if n.config.NAT.AssumePublicReachable {
+		profile.Type, profile.PublicReachable = nat.TypePublic, true
+	}
+	n.natProfile.Store(profile)
 }

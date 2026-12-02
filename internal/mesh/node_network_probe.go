@@ -65,7 +65,7 @@ func (n *Node) probePortMapping(ctx context.Context, listenAddr string, port int
 	current := n.natProfile.Load().(nat.Profile)
 	mappedAddr = preferredExternalAddr(current.ExternalAddress, mappedAddr)
 	profile := n.profiler.WithExternalAddress(current, mappedAddr)
-	n.natProfile.Store(profile)
+	n.setNATProfile(profile)
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if !n.started || ctx.Err() != nil {

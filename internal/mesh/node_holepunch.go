@@ -283,7 +283,7 @@ func (n *Node) freshObservedUDPAddr(peerID string, timeout time.Duration) string
 				n.mu.Unlock()
 				profile = n.profiler.WithBindingObservations(profile, n.recentBindingWindow())
 			}
-			n.natProfile.Store(profile)
+			n.setNATProfile(profile)
 			return observed
 		}
 	}
