@@ -13,7 +13,7 @@ import (
 // here is strong evidence the path also works under Wine (which supports the
 // exact same blocking calls).
 func TestRawBlockingUDPRoundTrip(t *testing.T) {
-	raw, err := newRawBlockingUDP(0, 0)
+	raw, err := newRawBlockingUDP(&net.UDPAddr{}, 0)
 	if err != nil {
 		t.Fatalf("newRawBlockingUDP: %v", err)
 	}
@@ -69,7 +69,7 @@ func TestRawBlockingUDPRoundTrip(t *testing.T) {
 // TestRawBlockingUDPCloseUnblocksRead confirms Close tears down a goroutine that
 // is parked in a blocking Recvfrom — this is how the listener's read loop exits.
 func TestRawBlockingUDPCloseUnblocksRead(t *testing.T) {
-	raw, err := newRawBlockingUDP(0, 0)
+	raw, err := newRawBlockingUDP(&net.UDPAddr{}, 0)
 	if err != nil {
 		t.Fatalf("newRawBlockingUDP: %v", err)
 	}
@@ -85,5 +85,18 @@ func TestRawBlockingUDPCloseUnblocksRead(t *testing.T) {
 	case <-done:
 	case <-time.After(3 * time.Second):
 		t.Fatal("Close did not unblock a pending ReadFromUDP")
+	}
+}
+
+// A loopback-only listener (anonymous rooms) must not widen to every NIC on
+// the raw fallback path.
+func TestRawBlockingUDPKeepsLoopbackBind(t *testing.T) {
+	raw, err := newRawBlockingUDP(&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)}, 0)
+	if err != nil {
+		t.Fatalf("newRawBlockingUDP: %v", err)
+	}
+	defer raw.Close()
+	if local, ok := raw.LocalAddr().(*net.UDPAddr); !ok || !local.IP.IsLoopback() {
+		t.Fatalf("raw socket bound %v, want loopback", raw.LocalAddr())
 	}
 }
