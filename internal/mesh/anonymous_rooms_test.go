@@ -44,10 +44,10 @@ func startCores(t *testing.T, count int) []*Node {
 	t.Helper()
 	cfg := overlayTestConfig()
 	cfg.NAT.SuperNodeMinUptimeSec = 0
+	cfg.NAT.AssumePublicReachable = true
 	cores := make([]*Node, count)
 	for i := range cores {
 		cores[i] = startOverlayNodeWithConfig(t, "substrate", cfg)
-		makeCore(cores[i])
 		cores[i].SetScoringCallback(func(_ [32]byte, base float64) float64 {
 			return base - 5 // gossip.ipColocationPenaltyWeight for a second session
 		})

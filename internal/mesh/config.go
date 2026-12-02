@@ -259,6 +259,12 @@ type NATConfig struct {
 	RelaySessionTTLSec    int   `json:"relay_session_ttl_sec"`
 	HolePunchAttempts     int   `json:"hole_punch_attempts"`
 	PortPredictionEnabled bool  `json:"port_prediction_enabled"`
+	// AssumePublicReachable makes the node treat itself as publicly reachable
+	// at its listen address without the inbound probe: an overlay core and a
+	// relay candidate. For operators whose address is known to be public, and
+	// for loopback test networks; a node behind NAT that sets it advertises
+	// a core nobody can reach.
+	AssumePublicReachable bool `json:"assume_public_reachable"`
 }
 
 type SecurityConfig struct {

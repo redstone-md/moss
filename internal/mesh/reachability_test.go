@@ -1,6 +1,7 @@
 package mesh
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -116,5 +117,49 @@ func TestReachabilityProbePeerIDsIncludePublicTransportAddr(t *testing.T) {
 	peerIDs := node.reachabilityProbePeerIDsLocked()
 	if len(peerIDs) != 1 || peerIDs[0] != "public-addr" {
 		t.Fatalf("expected public peer address to be eligible, got %#v", peerIDs)
+	}
+}
+
+// A hole-punch path's mapping sample that drifts on a confirmed public node
+// does not demote it: only applyObservation's inbound recheck may.
+func TestFreshObservationKeepsConfirmedReachability(t *testing.T) {
+	node, err := NewNode("mesh-nat-fresh-drift", nil, DefaultConfig())
+	if err != nil {
+		t.Fatalf("NewNode: %v", err)
+	}
+	node.natProfile.Store(nat.Profile{Type: nat.TypePublic, PublicReachable: true, ExternalAddress: "203.0.113.50:41030"})
+	node.bindingHistory = appendBindingSample(nil, "203.0.113.50:41030")
+
+	node.foldFreshObservation("203.0.113.50:41031")
+
+	if profile := node.natProfile.Load().(nat.Profile); !profile.PublicReachable || profile.Type != nat.TypePublic {
+		t.Fatalf("a drifted hole-punch sample demoted a confirmed node: %+v", profile)
+	}
+}
+
+type closeCountingMapper struct{ closed int }
+
+func (m *closeCountingMapper) Map(int) (string, bool) { return "", false }
+func (m *closeCountingMapper) Close()                 { m.closed++ }
+
+// A port-mapping probe that outlives its run (Stop does not wait for it)
+// neither publishes its mapped address nor keeps its mapper.
+func TestStalePortMappingProbeIsDropped(t *testing.T) {
+	node := startOverlayNode(t, "mesh-nat-stale-probe")
+	before := node.natProfile.Load().(nat.Profile)
+	stale, cancel := context.WithCancel(context.Background())
+	cancel()
+	mapper := &closeCountingMapper{}
+
+	node.adoptPortMapping(stale, mapper, "203.0.113.50:41030")
+
+	if after := node.natProfile.Load().(nat.Profile); after != before || mapper.closed != 1 {
+		t.Fatalf("stale probe published %+v (was %+v), mapper closed %d times", after, before, mapper.closed)
+	}
+	node.mu.RLock()
+	kept := node.portMapper == nat.PortMapper(mapper)
+	node.mu.RUnlock()
+	if kept {
+		t.Fatal("stale probe installed its mapper")
 	}
 }

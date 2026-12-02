@@ -859,7 +859,8 @@ Top-level config schema:
     "relay_max_sessions": 50,
     "relay_session_ttl_sec": 1800,
     "hole_punch_attempts": 3,
-    "port_prediction_enabled": true
+    "port_prediction_enabled": true,
+    "assume_public_reachable": false
   },
   "security": {
     "handshake_timeout_sec": 5,
@@ -893,6 +894,13 @@ Notes:
 - partial nested config objects are supported; unspecified fields fall back to defaults
 - omitting the `masq` block keeps the masquerade ON (it is the default);
   pass `"masq": {"enabled": false}` to run the bare Noise transport
+- `nat.assume_public_reachable` (default `false`; Go `Config.AssumePublicReachable`)
+  makes the node treat itself as publicly reachable at its listen address
+  without the inbound reachability probe, so it stores overlay records and
+  relays like any confirmed core. It is meant for operators whose address is
+  known to be public and for loopback test networks, for example a local core
+  pinned in `anonymous_room_cores`. A node behind NAT that sets it advertises
+  a core nobody can reach.
 
 ### Transport Tuning
 

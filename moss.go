@@ -55,10 +55,14 @@ type Config struct {
 	ExplicitRetryMaxSec int   `json:"explicit_retry_max_sec,omitempty"`
 	LANDiscoveryEnabled *bool `json:"lan_discovery_enabled,omitempty"`
 
-	RelayMaxBandwidthKBPS int   `json:"relay_max_bandwidth_kbps,omitempty"`
-	RelayMaxSessions      int   `json:"relay_max_sessions,omitempty"`
-	RelaySessionTTLSec    int   `json:"relay_session_ttl_sec,omitempty"`
-	SuperNodeMinUptimeSec int   `json:"supernode_min_uptime_sec,omitempty"`
+	RelayMaxBandwidthKBPS int `json:"relay_max_bandwidth_kbps,omitempty"`
+	RelayMaxSessions      int `json:"relay_max_sessions,omitempty"`
+	RelaySessionTTLSec    int `json:"relay_session_ttl_sec,omitempty"`
+	SuperNodeMinUptimeSec int `json:"supernode_min_uptime_sec,omitempty"`
+	// AssumePublicReachable treats the node as publicly reachable at its
+	// listen address without the inbound probe (a core and relay candidate).
+	// For known-public operators and loopback test networks only.
+	AssumePublicReachable bool  `json:"assume_public_reachable,omitempty"`
 	UPnPEnabled           *bool `json:"upnp_enabled,omitempty"`
 	NATPMPEnabled         *bool `json:"natpmp_enabled,omitempty"`
 	PCPEnabled            *bool `json:"pcp_enabled,omitempty"`
@@ -191,6 +195,7 @@ func (c Config) toMeshConfig() mesh.Config {
 	if c.PCPEnabled != nil {
 		base.NAT.PCPEnabled = *c.PCPEnabled
 	}
+	base.NAT.AssumePublicReachable = c.AssumePublicReachable
 	if c.HolePunchAttempts > 0 {
 		base.NAT.HolePunchAttempts = c.HolePunchAttempts
 	}

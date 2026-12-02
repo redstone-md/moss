@@ -300,3 +300,20 @@ func TestOverlayChannelKeyUsesOpaqueTopic(t *testing.T) {
 		t.Fatal("the overlay key must derive from the opaque topic, not the bare channel")
 	}
 }
+
+// The host config's nat.assume_public_reachable makes a loopback node a core
+// at start, and later address observations do not demote it.
+func TestAssumePublicReachableMakesACore(t *testing.T) {
+	cfg, err := ParseConfig(`{"trackers":[],"dht_enabled":false,"lan_discovery_enabled":false,"masq":{"enabled":false},"nat":{"assume_public_reachable":true}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := startOverlayNodeWithConfig(t, "substrate", cfg)
+	if !n.overlayIsCore() {
+		t.Fatal("a node assuming public reachability is not a core")
+	}
+	n.applyObservation("203.0.113.5:4000", time.Now().Add(time.Second), true)
+	if !n.overlayIsCore() {
+		t.Fatal("an observation demoted a node assuming public reachability")
+	}
+}

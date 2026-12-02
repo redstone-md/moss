@@ -12,7 +12,9 @@ the owner's devices, host an anonymous room with the optional
 `Moss_HostAnonymousRoom` and have openers join it with
 `Moss_JoinAnonymousRoom`. Both require the cores you run to be pinned in the
 node config as `anonymous_room_cores`, identically on every install; see the [API contract](API.md#moss_hostanonymousroom--moss_joinanonymousroom-optional)
-for the reply-channel rule.
+for the reply-channel rule. Integration tests can run such a core on
+loopback with `"nat": {"assume_public_reachable": true}`; production cores
+should only set it when their public address is known.
 
 ## What You Ship
 
