@@ -107,7 +107,7 @@ func (n *Node) refreshNATClassification(timeout time.Duration) bool {
 const maxBindingRefreshPeers = 3
 
 func (n *Node) refreshExternalAddress(deadline time.Time) bool {
-	if n.waitingRequested() {
+	if n.restrained() {
 		return false
 	}
 	n.mu.RLock()

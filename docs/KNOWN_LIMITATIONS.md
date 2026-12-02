@@ -85,6 +85,40 @@ This document exists to keep repository claims aligned with current runtime beha
 - Room-invite flows require both sides on a DM-capable path (above); the
   invite envelope itself is sent like a DM.
 
+### Anonymous rooms
+
+Anonymous rooms hide participants from each other and from link holders, not
+from the cores they use:
+
+- **Cores.** A core a hidden node attaches to sees that node's IP and
+  throwaway id. The node usually shares cores with its own node, so the core
+  can link the two by IP. Someone who holds the room's link and also runs one
+  of the host's cores learns the owner device's IP, and its stable id through
+  the node's own sessions. A guest that walks several cores looking for the
+  host record shows its IP to each, up to the four nearest.
+- **Pinned cores.** Rooms use only `anonymous_room_cores`, so whoever runs
+  those cores sees every participant's IP. A node without the list cannot
+  host or join at all, and if every pinned core is down the room is
+  unreachable; there is no fallback to cores learned from the network.
+- **Presence.** Link holders see how many hosts are online, their throwaway
+  ids and attachment cores, and when they come and go, within the 90 s record
+  lifetime. A throwaway id lasts as long as the room is held.
+- **Placeholder.** Every hidden node advertises the same RFC 5737 address, and
+  cores list hidden nodes in peer exchange like any peer, so cores and their
+  peers can tell that a peer is a hidden node, though not for which room.
+- **Shared cores.** Hosts and guests meet only at a core both use: they
+  attach to the pinned cores nearest the room's record key, as overlay records
+  are never replicated, so installations with different pinned lists may
+  never meet. Relays older than the shared-IP introduction fix
+  refuse to relay for a device with several sessions at one core, which breaks
+  both the room and the device's other relays through that core.
+- **Reply channels.** Any guest that subscribes a channel receives what hosts
+  publish there; a reply channel's name is its only protection.
+- **Availability.** A link holder can crowd out host records (64 providers per
+  key) or hold relay slots open. Both deny service; neither reveals anything.
+- **Traffic analysis.** A host's core sees the timing and size of relayed
+  requests.
+
 ### TUN fragmentation edge cases
 
 - Outbound IP packets between the MTU and the 64KB hard cap are fragmented

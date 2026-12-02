@@ -220,6 +220,58 @@ until completion/expiry. Older libraries lack this symbol: load it optionally
 and retain Automatic when absent. The Go API is `SetRoomPeerDiscovery` with
 `RoomDiscoveryAutomatic` / `RoomDiscoveryKnownPeers`.
 
+### `Moss_HostAnonymousRoom` / `Moss_JoinAnonymousRoom` (optional)
+
+```c
+int32_t Moss_HostAnonymousRoom(MossHandle handle, const char* mesh_id,
+                               const uint8_t* psk, uint32_t psk_len,
+                               const uint8_t host_seed[32]);
+int32_t Moss_JoinAnonymousRoom(MossHandle handle, const char* mesh_id,
+                               const uint8_t* psk, uint32_t psk_len,
+                               const uint8_t host_public_key[32]);
+```
+
+An anonymous room hides who takes part in it. The node runs the room under a
+throwaway identity that never touches the keystore, with no public listener,
+no discovery of its own and no work for the network. A host is found only
+through records signed by the room's Ed25519 host key (`host_seed` is its
+32-byte seed); a guest verifies them with `host_public_key` and reaches every
+verified host through a relay at the core the record names. Other
+participants and link holders learn neither a host's nor a guest's node id or
+address unless they run a core the room uses (see
+[Known limitations](KNOWN_LIMITATIONS.md#anonymous-rooms)), and guests never
+see each other's traffic.
+
+`Moss_SubscribeRoom`, `Moss_PublishRoom`, `Moss_UnsubscribeRoom` and
+`Moss_LeaveRoom` work on the room as on any other; messages arrive on the
+message callback with the remote throwaway key as sender. Peer events from the
+room are not reported. `Moss_LeaveRoom` and `Moss_Stop` end the room and
+`Moss_Start` does not restore it. Activity mode and network hints apply to it.
+
+- A guest's publish returns `MOSS_ERR_NO_PEERS` until it reaches a host.
+- A host's publish on a channel reaches every guest that subscribed to it,
+  whether or not the host subscribed. Anyone holding the room name and PSK can
+  join as a guest, so a reply meant for one requester must use a channel name
+  only that requester knows, carried inside its request.
+- Calling again with the same room, PSK and key returns `MOSS_OK`. A node
+  without `anonymous_room_cores`, a different key or role, the node's own
+  room, or a room joined with `Moss_JoinRoom` returns
+  `MOSS_ERR_CONFIG_INVALID`; a stopped node `MOSS_ERR_NOT_STARTED`; a
+  room that could not start `MOSS_ERR_INTERNAL` (see `Moss_LastError`).
+
+Anonymous rooms attach only to the cores pinned in the node config,
+`"anonymous_room_cores": ["host:port", ...]`, never to cores learned from the
+network: anyone can announce itself as a core with an id next to a room's
+record key. Hosts and guests meet at the pinned cores nearest the room's
+record key (by a hash of each configured address), so every installation of an
+application must pin the same list. Rooms stay attached and discoverable
+while the node waits (activity mode waiting); a host room then keeps one core
+instead of two. The pinned cores must run moss with
+`fix(mesh): relay introduction ignores shared-IP colocation`: a room's
+identity shares the device's public IP and cores, and older cores stop
+relaying for an IP once it holds a few sessions there. Older libraries lack these
+symbols. The Go API is `HostAnonymousRoom` / `JoinAnonymousRoom`.
+
 ### `Moss_SubscribeRoom`
 
 ```c
@@ -788,6 +840,7 @@ Top-level config schema:
   "listen_port": 0,
   "max_peers": 200,
   "static_peers": ["10.0.0.10:41030"],
+  "anonymous_room_cores": ["198.51.100.7:41030"],
   "bootstrap_timeout_sec": 3,
   "gossipsub": {
     "D": 6,

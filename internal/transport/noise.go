@@ -33,6 +33,18 @@ type HandshakeConfig struct {
 	ObfsPadMax int
 	// ObfsPadData also pads data datagrams; set false in high-throughput mode.
 	ObfsPadData bool
+	// LoopbackOnly binds every listener to 127.0.0.1 regardless of
+	// MOSS_LISTEN_HOST. A Noise responder reveals its static key to whoever
+	// dials it, so a node that must stay unreachable cannot listen publicly.
+	LoopbackOnly bool
+}
+
+// listenHost is the host every listener of this config binds.
+func (c HandshakeConfig) listenHost() string {
+	if c.LoopbackOnly {
+		return "127.0.0.1"
+	}
+	return listenHost()
 }
 
 // BufferConfig tunes inbound queues for sessions created by a handshake.

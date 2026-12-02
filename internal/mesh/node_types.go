@@ -39,17 +39,22 @@ type Node struct {
 	rooms         map[string][]byte
 	subChannels   map[string]subscription
 	roomDiscovery map[string]map[string]struct{} // mu; immutable recipient sets
-	config        Config
-	infoHash      [20]byte
-	peerID        [20]byte
-	identity      *mcrypto.Identity
-	tracker       *bootstrap.Manager
-	pubsub        *gossip.Manager
-	cache         *gossip.Cache
-	scoring       *gossip.Engine
-	profiler      *nat.Profiler
-	portMapper    nat.PortMapper
-	listener      *transport.Listener
+	// anon is non-nil only on the hidden child that serves one anonymous
+	// room (node_anonymous.go); it never changes after construction.
+	// anonRooms holds a parent's children by room name. Guarded by mu.
+	anon       *anonymousPosture
+	anonRooms  map[string]*Node
+	config     Config
+	infoHash   [20]byte
+	peerID     [20]byte
+	identity   *mcrypto.Identity
+	tracker    *bootstrap.Manager
+	pubsub     *gossip.Manager
+	cache      *gossip.Cache
+	scoring    *gossip.Engine
+	profiler   *nat.Profiler
+	portMapper nat.PortMapper
+	listener   *transport.Listener
 
 	// Successful announcement signatures do not cache peer trust or policy.
 	announcementChecks announcementVerifier

@@ -161,7 +161,7 @@ type udpCarrier struct {
 const udpSendBufferBytes = 1 << 20
 
 func ListenUDP(port int, cfg HandshakeConfig) (*UDPListener, int, error) {
-	addr, err := listenUDPAddr(port)
+	addr, err := listenUDPAddr(cfg.listenHost(), port)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -172,7 +172,7 @@ func ListenUDP(port int, cfg HandshakeConfig) (*UDPListener, int, error) {
 	// forces the raw blocking-socket path (plain blocking Winsock, no IOCP), which
 	// sidesteps the fault. No-op on non-Windows, where the raw path is unavailable.
 	if forceRawUDP() {
-		if raw, rawErr := newRawBlockingUDP(port, cfg.BindIfIndex); rawErr == nil {
+		if raw, rawErr := newRawBlockingUDP(addr, cfg.BindIfIndex); rawErr == nil {
 			conn = raw
 		}
 	}
@@ -197,7 +197,7 @@ func ListenUDP(port int, cfg HandshakeConfig) (*UDPListener, int, error) {
 			// Winsock apps run there). newRawBlockingUDP is a no-op error on
 			// non-Windows, so nothing changes on Linux/macOS where net.ListenUDP
 			// does not fail in the first place.
-			raw, rawErr := newRawBlockingUDP(port, cfg.BindIfIndex)
+			raw, rawErr := newRawBlockingUDP(addr, cfg.BindIfIndex)
 			if rawErr != nil {
 				return nil, 0, fmt.Errorf("udp listen failed (%w); raw-socket fallback also failed: %v", netErr, rawErr)
 			}

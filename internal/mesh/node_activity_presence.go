@@ -43,22 +43,15 @@ func (n *Node) refreshWaitingPresence(now time.Time) {
 		}
 	}
 	n.mu.Unlock()
-	self, ok := n.localOverlayID()
-	if !ok {
-		return
-	}
 	hint := n.localReachabilityHint()
 	hint.Attachments = addresses
-	payload := encodeHint(hint)
+	records := n.ownOverlayRecords(hint)
 	for _, peer := range peers {
 		if peer == nil {
 			continue
 		}
-		n.enqueueWaitingPresence(peer, self, payload)
-		for _, topic := range n.pubsub.SnapshotLocal() {
-			if n.topicDiscoveryAutomatic(topic) {
-				n.enqueueWaitingPresence(peer, overlay.ChannelKey(topic), payload)
-			}
+		for _, record := range records {
+			n.enqueueWaitingPresence(peer, record.key, record.payload)
 		}
 	}
 }

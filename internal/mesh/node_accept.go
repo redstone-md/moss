@@ -603,6 +603,9 @@ func (n *Node) connectPeerOnce(ctx context.Context, addr string, remoteStatic []
 	if ctx == nil {
 		return errors.New("mesh: peer dial requires a non-nil context")
 	}
+	if n.anon != nil && !n.anon.mayDial(addr) {
+		return errAnonymousDial
+	}
 	// Masq swaps the plain TCP dial for the uTLS masquerade: the ClientHello
 	// carries Chrome's fingerprint aimed at the cover SNI, and the Noise
 	// handshake below runs inside the TLS stream. Veil dialers keep the plain

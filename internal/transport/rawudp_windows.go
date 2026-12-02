@@ -34,7 +34,10 @@ type rawBlockingUDP struct {
 	fdErr   error
 }
 
-func newRawBlockingUDP(port int, ifIndex int) (udpPacketConn, error) {
+// newRawBlockingUDP binds addr's IPv4 address (all NICs when it has none) and
+// port, so a loopback-only listener stays on loopback on this path too.
+func newRawBlockingUDP(addr *net.UDPAddr, ifIndex int) (udpPacketConn, error) {
+	port := addr.Port
 	if port < 0 || port > 65535 {
 		return nil, fmt.Errorf("raw udp: invalid port %d", port)
 	}
@@ -49,7 +52,8 @@ func newRawBlockingUDP(port int, ifIndex int) (udpPacketConn, error) {
 	// the normal socket could not even bind. Ignore ifIndex rather than fail.
 	_ = ifIndex
 
-	sa := &windows.SockaddrInet4{Port: port} // Addr left zero → 0.0.0.0 (all NICs)
+	sa := &windows.SockaddrInet4{Port: port}
+	copy(sa.Addr[:], addr.IP.To4()) // no address → 0.0.0.0 (all NICs)
 	if err := windows.Bind(fd, sa); err != nil {
 		_ = windows.Closesocket(fd)
 		return nil, fmt.Errorf("raw udp: bind :%d: %w", port, err)

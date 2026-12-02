@@ -10,6 +10,16 @@ const networkCheckFloor = 5 * time.Second
 // NotifyNetworkChanged coalesces a host hint; authenticated transport liveness
 // still determines availability. Ordinary consumers never opt in implicitly.
 func (n *Node) NotifyNetworkChanged() int32 {
+	code := n.notifyNetworkChanged()
+	if code == MOSS_OK {
+		for _, child := range n.anonymousChildren() {
+			child.NotifyNetworkChanged()
+		}
+	}
+	return code
+}
+
+func (n *Node) notifyNetworkChanged() int32 {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if !n.started {

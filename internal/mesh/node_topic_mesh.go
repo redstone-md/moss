@@ -31,6 +31,13 @@ func (n *Node) handleTopicGraft(peer *peerConn, channel string) {
 		n.mu.Unlock()
 		return
 	}
+	if !n.anonymousTopicPeerLocked(peer.id) {
+		// Not even the subscription is recorded: a hidden node's publishes
+		// reach only the peers its role allows.
+		n.mu.Unlock()
+		n.sendEnvelope(peer, gossip.Envelope{Type: gossip.TypePrune, Channel: channel})
+		return
+	}
 	current := snapshotMeshCandidate(currentPeer, time.Now())
 	current.score = score
 	firstClaim := !n.pubsub.HasPeerSubscription(peer.id, channel)

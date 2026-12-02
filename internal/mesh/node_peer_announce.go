@@ -69,7 +69,7 @@ func (n *Node) sendKnownPeerSnapshot(peer *peerConn) {
 		return
 	}
 	n.sendOrEnqueue(peer, n.peerAnnouncementEnvelope(n.localKnownPeer()))
-	if n.waitingRequested() {
+	if n.restrained() {
 		n.announceLocalSubscriptionsToPeer(peer)
 		return
 	}
@@ -354,7 +354,7 @@ const announceForwardsSweepInterval = 60 * time.Second
 // verifiable, which is not a 5am change. This bounds the blast radius instead:
 // even a permanent oscillation now costs one message per peer per cooldown.
 func (n *Node) shouldForwardAnnounce(advertisedPeerID string) bool {
-	if n.waitingRequested() {
+	if n.restrained() {
 		return false
 	}
 	if advertisedPeerID == "" {

@@ -33,6 +33,9 @@ func (n *Node) startActiveWorkersLocked() {
 	}
 	start(n.bootstrapLoop)
 	start(n.overlayPublishLoop)
+	if n.anon != nil {
+		start(n.anonymousLoop)
+	}
 	if n.statAgg != nil {
 		start(n.statLoop)
 	}
@@ -41,7 +44,7 @@ func (n *Node) startActiveWorkersLocked() {
 	}
 	n.startVeilDialers(ctx, &workers)
 	listener := n.udpListener.Load()
-	if listener != nil {
+	if listener != nil && n.anon == nil {
 		go n.probePortMapping(ctx, listener.Addr().String(), n.listenPort)
 	}
 	if n.config.DHTEnabled && !transport.RunningGoTest() {

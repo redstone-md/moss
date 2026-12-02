@@ -178,6 +178,12 @@ func (n *Node) joinRoom(meshID string, psk []byte) bool {
 		return false
 	}
 	n.mu.Lock()
+	if n.anonRooms[meshID] != nil {
+		// An anonymous room owns the id; startAnonymousRoom checks rooms
+		// under the same lock, so only one of the two can hold it.
+		n.mu.Unlock()
+		return false
+	}
 	if n.rooms == nil {
 		n.rooms = make(map[string][]byte)
 	}
@@ -207,6 +213,12 @@ func (n *Node) joinRoomWithKey(meshID string, key []byte) bool {
 		return false
 	}
 	n.mu.Lock()
+	if n.anonRooms[meshID] != nil {
+		// An anonymous room owns the id; startAnonymousRoom checks rooms
+		// under the same lock, so only one of the two can hold it.
+		n.mu.Unlock()
+		return false
+	}
 	if n.rooms == nil {
 		n.rooms = make(map[string][]byte)
 	}
