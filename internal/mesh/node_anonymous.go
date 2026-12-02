@@ -49,6 +49,10 @@ type anonymousPosture struct {
 	transportPSK []byte
 	// seeds are the parent's pinned cores (Config.AnonymousRoomCores).
 	seeds []string
+	// parentWaiting reports whether the parent waits. Hidden nodes stay out of
+	// waiting mode, which dials only its own candidate and would strand a room
+	// opened meanwhile; a host trims itself to one carrier instead.
+	parentWaiting func() bool
 
 	mu       sync.Mutex
 	dialable map[string]struct{} // attachments named by verified host records

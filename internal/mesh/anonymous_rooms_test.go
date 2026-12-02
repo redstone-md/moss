@@ -370,14 +370,18 @@ func isStarted(n *Node) bool {
 // T6: a waiting owner keeps its host on one carrier and still answers a fresh
 // opener.
 func TestAnonymousRoomReachesWaitingHost(t *testing.T) {
-	cores := startCores(t, 1)
+	cores := startCores(t, 2)
 	key := newHostKey(t)
 	owner := startParent(t, cores...)
 	gotOwner := inbox(owner)
 	host := hostOn(t, owner, key, cores...)
 	mustOK(t, "SetActivityMode", owner.SetActivityMode(ActivityWaiting))
-	if state := awaitActivity(t, host, "waiting", "ready"); state.Direct != 1 {
-		t.Fatalf("waiting host keeps %d carriers", state.Direct)
+	deadline := time.Now().Add(5 * time.Second)
+	for len(host.carrierAddrs()) != 1 && time.Now().Before(deadline) {
+		time.Sleep(25 * time.Millisecond)
+	}
+	if carriers := host.carrierAddrs(); len(carriers) != 1 {
+		t.Fatalf("waiting parent's host keeps %d carriers", len(carriers))
 	}
 
 	opener := startParent(t, cores...)
@@ -387,6 +391,23 @@ func TestAnonymousRoomReachesWaitingHost(t *testing.T) {
 	mustOK(t, "subscribe reply", opener.SubscribeRoom(anonRoom, "reply-7f3a"))
 	publishUntil(t, opener, "req", "hello", gotOwner, delivery{"req", "hello"})
 	publishUntil(t, owner, "reply-7f3a", "answer", gotOpener, delivery{"reply-7f3a", "answer"})
+}
+
+// Rooms started while their parents already wait still find their cores and
+// each other.
+func TestAnonymousRoomStartsWhileParentsWait(t *testing.T) {
+	cores := startCores(t, 1)
+	key := newHostKey(t)
+	owner, opener := startParent(t, cores...), startParent(t, cores...)
+	gotOwner, gotOpener := inbox(owner), inbox(opener)
+	mustOK(t, "owner waits", owner.SetActivityMode(ActivityWaiting))
+	mustOK(t, "opener waits", opener.SetActivityMode(ActivityWaiting))
+	hostOn(t, owner, key, cores...)
+	mustOK(t, "JoinAnonymousRoom", opener.JoinAnonymousRoom(anonRoom, nil, key.Public().(ed25519.PublicKey)))
+	mustOK(t, "subscribe req", opener.SubscribeRoom(anonRoom, "req"))
+	mustOK(t, "subscribe reply", opener.SubscribeRoom(anonRoom, "reply-4d2b"))
+	publishUntil(t, opener, "req", "hello", gotOwner, delivery{"req", "hello"})
+	publishUntil(t, owner, "reply-4d2b", "answer", gotOpener, delivery{"reply-4d2b", "answer"})
 }
 
 // A network gated by a transport PSK admits a node's anonymous rooms, which

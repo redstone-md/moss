@@ -18,7 +18,7 @@ func newHiddenNode(t *testing.T, role anonymousRole, seeds ...string) *Node {
 	if err != nil {
 		t.Fatalf("NewNode: %v", err)
 	}
-	n.anon = &anonymousPosture{role: role, seeds: seeds}
+	n.anon = &anonymousPosture{role: role, seeds: seeds, parentWaiting: func() bool { return false }}
 	return n
 }
 

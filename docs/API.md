@@ -264,7 +264,9 @@ Anonymous rooms attach only to the cores pinned in the node config,
 network: anyone can announce itself as a core with an id next to a room's
 record key. Hosts and guests meet at the pinned cores nearest the room's
 record key (by a hash of each configured address), so every installation of an
-application must pin the same list. The pinned cores must run moss with
+application must pin the same list. Rooms stay attached and discoverable
+while the node waits (activity mode waiting); a host room then keeps one core
+instead of two. The pinned cores must run moss with
 `fix(mesh): relay introduction ignores shared-IP colocation`: a room's
 identity shares the device's public IP and cores, and older cores stop
 relaying for an IP once it holds a few sessions there. Older libraries lack these

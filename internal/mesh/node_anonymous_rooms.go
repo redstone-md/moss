@@ -73,11 +73,7 @@ func (n *Node) startAnonymousRoom(room string, psk []byte, posture *anonymousPos
 		n.anonRooms = make(map[string]*Node)
 	}
 	n.anonRooms[room] = child
-	waiting := n.waitingRequested()
 	n.mu.Unlock()
-	if waiting {
-		child.SetActivityMode(ActivityWaiting)
-	}
 	return MOSS_OK
 }
 
@@ -123,6 +119,7 @@ func (n *Node) newAnonymousChild(room string, psk []byte, posture *anonymousPost
 	}
 	posture.lookupKey = anonymousLookupKey(child.roomKey, posture.hostPublic)
 	posture.transportPSK = n.transportHandshakePSK()
+	posture.parentWaiting = n.waitingRequested
 	// Only the pinned cores: ids learned from the network are self-chosen, so
 	// a link holder could place one next to any room's lookup key.
 	posture.seeds = append([]string(nil), n.config.AnonymousRoomCores...)

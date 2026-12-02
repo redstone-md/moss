@@ -3,6 +3,8 @@ package mesh
 import (
 	"context"
 	"encoding/hex"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -102,11 +104,19 @@ func (n *Node) dialNextSeed(ctx context.Context, state *anonymousCarrierState, n
 	return false
 }
 
-// hostCarrierStep keeps a host on up to anonymousMaxCarriers cores and has
-// its record republished whenever that set changes.
+// hostCarrierStep keeps a host on up to anonymousMaxCarriers cores, one while
+// its parent waits, and has its record republished whenever that set changes.
 func (n *Node) hostCarrierStep(ctx context.Context, state *anonymousCarrierState, now time.Time) {
-	if len(n.carrierAddrs()) < anonymousMaxCarriers {
+	want := anonymousMaxCarriers
+	if n.anon.parentWaiting() {
+		want = 1
+	}
+	carriers := slices.Sorted(maps.Keys(n.carrierAddrs()))
+	if len(carriers) < want {
 		n.dialNextSeed(ctx, state, now, n.anon.orderedSeeds(), nil)
+	}
+	for _, id := range carriers[min(want, len(carriers)):] {
+		n.dropCarrier(id)
 	}
 	if attachments := strings.Join(n.carrierAttachments(), ","); attachments != state.published {
 		state.published = attachments
