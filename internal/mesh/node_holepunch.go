@@ -271,23 +271,35 @@ func (n *Node) tryHolePunchDialAtContext(ctx context.Context, targetPeerID, addr
 func (n *Node) freshObservedUDPAddr(peerID string, timeout time.Duration) string {
 	if timeout > 0 {
 		if observed, ok := n.requestUDPBindingObservation(peerID, timeout); ok && observed != "" {
-			previous := n.natProfile.Load().(nat.Profile)
-			profile := n.profiler.WithExternalAddress(previous, observed)
-			// Same gate as applyObservation: a peer handing back our own
-			// egress endpoint is no NAT evidence, and the cone fold would
-			// pin a directly public node at port_restricted_cone (the
-			// public label only ever promotes from Unknown).
-			if !n.observedOwnEgressAddr(observed) {
-				n.mu.Lock()
-				n.bindingHistory = appendBindingSample(n.bindingHistory, observed)
-				n.mu.Unlock()
-				profile = n.profiler.WithBindingObservations(profile, n.recentBindingWindow())
-			}
-			n.setNATProfile(profile)
+			n.foldFreshObservation(observed)
 			return observed
 		}
 	}
 	return n.advertisedListenAddr()
+}
+
+// foldFreshObservation records a hole-punch path's live mapping sample.
+func (n *Node) foldFreshObservation(observed string) {
+	previous := n.natProfile.Load().(nat.Profile)
+	profile := n.profiler.WithExternalAddress(previous, observed)
+	// Same gate as applyObservation: a peer handing back our own egress
+	// endpoint is no NAT evidence, and the cone fold would pin a directly
+	// public node at port_restricted_cone (the public label only ever
+	// promotes from Unknown).
+	if !n.observedOwnEgressAddr(observed) {
+		n.mu.Lock()
+		n.bindingHistory = appendBindingSample(n.bindingHistory, observed)
+		n.mu.Unlock()
+		profile = n.profiler.WithBindingObservations(profile, n.recentBindingWindow())
+	}
+	if shouldRecheckPublicReachability(previous, profile) {
+		// Drift on a confirmed node calls for applyObservation's inbound
+		// recheck, which this time-critical path cannot wait for. Keep the
+		// confirmed verdict; the sample stays in the history, so the next
+		// regular observation runs the recheck.
+		profile.Type, profile.PublicReachable = previous.Type, previous.PublicReachable
+	}
+	n.setNATProfile(profile)
 }
 
 func (n *Node) connectPeerUDP(ctx context.Context, targetPeerID, addr string) {
