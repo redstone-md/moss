@@ -62,16 +62,23 @@ func (n *Node) probePortMapping(ctx context.Context, listenAddr string, port int
 		mapper.Close()
 		return
 	}
-	current := n.natProfile.Load().(nat.Profile)
-	mappedAddr = preferredExternalAddr(current.ExternalAddress, mappedAddr)
-	profile := n.profiler.WithExternalAddress(current, mappedAddr)
-	n.setNATProfile(profile)
+	n.adoptPortMapping(ctx, mapper, mappedAddr)
+}
+
+// adoptPortMapping publishes a probe's mapped address and keeps its mapper.
+// Stop does not wait for the probe, so both happen under n.mu and only while
+// the run that started it is current: Stop cancels ctx under the same lock,
+// and a later Start re-detects the profile under it.
+func (n *Node) adoptPortMapping(ctx context.Context, mapper nat.PortMapper, mappedAddr string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if !n.started || ctx.Err() != nil {
 		mapper.Close()
 		return
 	}
+	current := n.natProfile.Load().(nat.Profile)
+	mappedAddr = preferredExternalAddr(current.ExternalAddress, mappedAddr)
+	n.setNATProfile(n.profiler.WithExternalAddress(current, mappedAddr))
 	if n.portMapper != nil {
 		n.portMapper.Close()
 	}

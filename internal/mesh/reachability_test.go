@@ -1,6 +1,7 @@
 package mesh
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -133,5 +134,32 @@ func TestFreshObservationKeepsConfirmedReachability(t *testing.T) {
 
 	if profile := node.natProfile.Load().(nat.Profile); !profile.PublicReachable || profile.Type != nat.TypePublic {
 		t.Fatalf("a drifted hole-punch sample demoted a confirmed node: %+v", profile)
+	}
+}
+
+type closeCountingMapper struct{ closed int }
+
+func (m *closeCountingMapper) Map(int) (string, bool) { return "", false }
+func (m *closeCountingMapper) Close()                 { m.closed++ }
+
+// A port-mapping probe that outlives its run (Stop does not wait for it)
+// neither publishes its mapped address nor keeps its mapper.
+func TestStalePortMappingProbeIsDropped(t *testing.T) {
+	node := startOverlayNode(t, "mesh-nat-stale-probe")
+	before := node.natProfile.Load().(nat.Profile)
+	stale, cancel := context.WithCancel(context.Background())
+	cancel()
+	mapper := &closeCountingMapper{}
+
+	node.adoptPortMapping(stale, mapper, "203.0.113.50:41030")
+
+	if after := node.natProfile.Load().(nat.Profile); after != before || mapper.closed != 1 {
+		t.Fatalf("stale probe published %+v (was %+v), mapper closed %d times", after, before, mapper.closed)
+	}
+	node.mu.RLock()
+	kept := node.portMapper == nat.PortMapper(mapper)
+	node.mu.RUnlock()
+	if kept {
+		t.Fatal("stale probe installed its mapper")
 	}
 }
