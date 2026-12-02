@@ -47,6 +47,9 @@ type Config struct {
 	ListenPort          int      `json:"listen_port,omitempty"`
 	MaxPeers            int      `json:"max_peers,omitempty"`
 	StaticPeers         []string `json:"static_peers,omitempty"`
+	// AnonymousRoomCores pins the cores ("host:port") anonymous rooms attach
+	// to. Without it HostAnonymousRoom and JoinAnonymousRoom are refused.
+	AnonymousRoomCores  []string `json:"anonymous_room_cores,omitempty"`
 	BootstrapTimeoutSec int      `json:"bootstrap_timeout_sec,omitempty"`
 	// ExplicitRetryMaxSec enables exponential explicit-target retry gaps; zero keeps fixed gaps.
 	ExplicitRetryMaxSec int   `json:"explicit_retry_max_sec,omitempty"`
@@ -159,6 +162,7 @@ func (c Config) toMeshConfig() mesh.Config {
 	if len(c.StaticPeers) > 0 {
 		base.StaticPeers = c.StaticPeers
 	}
+	base.AnonymousRoomCores = c.AnonymousRoomCores
 	if c.BootstrapTimeoutSec > 0 {
 		base.BootstrapTimeoutSec = c.BootstrapTimeoutSec
 	}

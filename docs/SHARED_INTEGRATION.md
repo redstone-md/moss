@@ -10,7 +10,8 @@ Use this together with [docs/API.md](./API.md):
 To publish an address that strangers can message without learning any of
 the owner's devices, host an anonymous room with the optional
 `Moss_HostAnonymousRoom` and have openers join it with
-`Moss_JoinAnonymousRoom`; see the [API contract](API.md#moss_hostanonymousroom--moss_joinanonymousroom-optional)
+`Moss_JoinAnonymousRoom`. Both require the cores you run to be pinned in the
+node config as `anonymous_room_cores`, identically on every install; see the [API contract](API.md#moss_hostanonymousroom--moss_joinanonymousroom-optional)
 for the reply-channel rule.
 
 ## What You Ship

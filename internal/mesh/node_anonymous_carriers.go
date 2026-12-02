@@ -64,34 +64,23 @@ func (n *Node) anonymousLoop(ctx context.Context) {
 	}
 }
 
-// orderedSeeds lists the parent's configured cores before the ones it learned,
-// and within each, the cores nearest the lookup key first. Seeds whose
-// identity the parent does not know yet come last in their group, by address.
+// orderedSeeds lists the pinned cores nearest the lookup key first. The
+// distance is taken to a hash of each core's configured address rather than
+// its id, so every node with the same pinned list orders it the same way
+// whether or not it has met those cores yet.
 func (a *anonymousPosture) orderedSeeds() []string {
-	seeds := a.seeds()
-	sort.SliceStable(seeds, func(i, j int) bool {
-		if seeds[i].configured != seeds[j].configured {
-			return seeds[i].configured
-		}
-		x, xKnown := overlay.IDFromHex(seeds[i].id)
-		y, yKnown := overlay.IDFromHex(seeds[j].id)
-		if xKnown != yKnown {
-			return xKnown
-		}
-		if !xKnown {
-			return seeds[i].addr < seeds[j].addr
-		}
-		return overlay.Closer(a.lookupKey, x, y)
-	})
-	ordered := make([]string, 0, len(seeds))
-	seen := make(map[string]struct{}, len(seeds))
-	for _, seed := range seeds {
-		if _, dup := seen[seed.addr]; dup || seed.addr == "" || seed.addr == anonymousPlaceholderAddr {
+	seen := make(map[string]struct{})
+	ordered := make([]string, 0)
+	for _, addr := range a.seeds {
+		if _, dup := seen[addr]; dup || addr == "" || addr == anonymousPlaceholderAddr {
 			continue
 		}
-		seen[seed.addr] = struct{}{}
-		ordered = append(ordered, seed.addr)
+		seen[addr] = struct{}{}
+		ordered = append(ordered, addr)
 	}
+	sort.SliceStable(ordered, func(i, j int) bool {
+		return overlay.Closer(a.lookupKey, overlay.ChannelKey("anonymous-core|"+ordered[i]), overlay.ChannelKey("anonymous-core|"+ordered[j]))
+	})
 	return ordered
 }
 

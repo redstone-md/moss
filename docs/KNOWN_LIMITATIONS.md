@@ -96,19 +96,20 @@ from the cores they use:
   of the host's cores learns the owner device's IP, and its stable id through
   the node's own sessions. A guest that walks several cores looking for the
   host record shows its IP to each, up to the four nearest.
-- **Unconfigured nodes.** A node without static peers falls back to cores it
-  learned from the network. Anyone can announce itself as a core with an id
-  next to a room's record key, so a link holder can become that room's core
-  for such nodes and learn their IPs.
+- **Pinned cores.** Rooms use only `anonymous_room_cores`, so whoever runs
+  those cores sees every participant's IP. A node without the list cannot
+  host or join at all, and if every pinned core is down the room is
+  unreachable; there is no fallback to cores learned from the network.
 - **Presence.** Link holders see how many hosts are online, their throwaway
   ids and attachment cores, and when they come and go, within the 90 s record
   lifetime. A throwaway id lasts as long as the room is held.
 - **Placeholder.** Every hidden node advertises the same RFC 5737 address, and
   cores list hidden nodes in peer exchange like any peer, so cores and their
   peers can tell that a peer is a hidden node, though not for which room.
-- **Shared cores.** Hosts and guests meet only at a core both know: they
-  attach to the known cores nearest the room's record key, as overlay records
-  are never replicated. Relays older than the shared-IP introduction fix
+- **Shared cores.** Hosts and guests meet only at a core both use: they
+  attach to the pinned cores nearest the room's record key, as overlay records
+  are never replicated, so installations with different pinned lists may
+  never meet. Relays older than the shared-IP introduction fix
   refuse to relay for a device with several sessions at one core, which breaks
   both the room and the device's other relays through that core.
 - **Reply channels.** Any guest that subscribes a channel receives what hosts

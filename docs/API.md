@@ -253,14 +253,18 @@ room are not reported. `Moss_LeaveRoom` and `Moss_Stop` end the room and
   whether or not the host subscribed. Anyone holding the room name and PSK can
   join as a guest, so a reply meant for one requester must use a channel name
   only that requester knows, carried inside its request.
-- Calling again with the same room, PSK and key returns `MOSS_OK`. A different
-  key or role, the node's own room, or a room joined with `Moss_JoinRoom`
-  returns `MOSS_ERR_CONFIG_INVALID`; a stopped node `MOSS_ERR_NOT_STARTED`; a
+- Calling again with the same room, PSK and key returns `MOSS_OK`. A node
+  without `anonymous_room_cores`, a different key or role, the node's own
+  room, or a room joined with `Moss_JoinRoom` returns
+  `MOSS_ERR_CONFIG_INVALID`; a stopped node `MOSS_ERR_NOT_STARTED`; a
   room that could not start `MOSS_ERR_INTERNAL` (see `Moss_LastError`).
 
-Hosts and guests meet at the cores nearest the room's record key, taken from
-the node's configured static peers first and from cores it learned from the
-network only as a fallback, so both sides need cores in common. Deployed cores should
+Anonymous rooms attach only to the cores pinned in the node config,
+`"anonymous_room_cores": ["host:port", ...]`, never to cores learned from the
+network: anyone can announce itself as a core with an id next to a room's
+record key. Hosts and guests meet at the pinned cores nearest the room's
+record key (by a hash of each configured address), so every installation of an
+application must pin the same list. Deployed cores should
 introduce relay endpoints that share a public IP (moss after
 `fix(mesh): relays introduce endpoints that share a public IP`): the room's
 identity usually shares cores with the node's own. Older libraries lack these
@@ -834,6 +838,7 @@ Top-level config schema:
   "listen_port": 0,
   "max_peers": 200,
   "static_peers": ["10.0.0.10:41030"],
+  "anonymous_room_cores": ["198.51.100.7:41030"],
   "bootstrap_timeout_sec": 3,
   "gossipsub": {
     "D": 6,

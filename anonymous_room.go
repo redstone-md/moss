@@ -5,7 +5,7 @@ import "crypto/ed25519"
 // HostAnonymousRoom listens in room under a throwaway identity that never
 // touches the keystore. Guests find it only through records signed by
 // hostKey and reach it over relays; no participant learns this node's id or
-// address. SubscribeRoom, PublishRoom and UnsubscribeRoom work on the room;
+// address. The node must pin Config.AnonymousRoomCores. SubscribeRoom, PublishRoom and UnsubscribeRoom work on the room;
 // LeaveRoom and Stop end it, and Start does not restore it. Calling again with
 // the same room, PSK and key is a no-op.
 //

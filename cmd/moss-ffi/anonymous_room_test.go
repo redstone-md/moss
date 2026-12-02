@@ -21,7 +21,7 @@ func TestAnonymousRoomsBypassTheKeystore(t *testing.T) {
 	loadIdentityBytes = func() ([]byte, error) { keystoreCalls++; return nil, nil }
 	saveIdentityBytes = func([]byte) error { keystoreCalls++; return nil }
 
-	handle := initNode("ffi-anonymous", nil, `{"network_id":"moss-ffi-test-anonymous","trackers":[],"dht_enabled":false,"lan_discovery_enabled":false,"masq":{"enabled":false}}`)
+	handle := initNode("ffi-anonymous", nil, `{"network_id":"moss-ffi-test-anonymous","trackers":[],"dht_enabled":false,"lan_discovery_enabled":false,"masq":{"enabled":false},"anonymous_room_cores":["203.0.113.1:4000"]}`)
 	if handle <= 0 {
 		t.Fatalf("initNode: %d", handle)
 	}

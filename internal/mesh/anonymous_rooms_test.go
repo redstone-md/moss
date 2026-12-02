@@ -3,9 +3,12 @@ package mesh
 import (
 	"bytes"
 	"crypto/ed25519"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/redstone-md/moss/internal/gossip"
+	"github.com/redstone-md/moss/internal/nat"
 	"github.com/redstone-md/moss/internal/overlay"
 )
 
@@ -24,6 +27,7 @@ func startParent(t *testing.T, cores ...*Node) *Node {
 	for _, core := range cores {
 		cfg.StaticPeers = append(cfg.StaticPeers, nodeAddr(core))
 	}
+	cfg.AnonymousRoomCores = cfg.StaticPeers
 	n := startOverlayNodeWithConfig(t, "own-room", cfg)
 	waitForPeerCount(t, n, len(cores))
 	return n
@@ -233,6 +237,7 @@ func TestAnonymousRoomHidesAddressOverMasq(t *testing.T) {
 		cfg := overlayTestConfig()
 		cfg.MasqConfig = MasqConfig{Enabled: true, CoverSNI: "en.wikipedia.org"}
 		cfg.StaticPeers = static
+		cfg.AnonymousRoomCores = static
 		n, err := NewNode("own-room", nil, withFixtureListenPort(cfg))
 		if err != nil {
 			t.Fatalf("NewNode: %v", err)
@@ -266,14 +271,20 @@ func TestAnonymousRoomHidesAddressOverMasq(t *testing.T) {
 func TestAnonymousRoomAPI(t *testing.T) {
 	key := newHostKey(t)
 	public := key.Public().(ed25519.PublicKey)
-	stopped, err := NewNode("own-room", nil, withFixtureListenPort(overlayTestConfig()))
+	pinned := overlayTestConfig()
+	pinned.AnonymousRoomCores = []string{"203.0.113.1:4000"}
+	stopped, err := NewNode("own-room", nil, withFixtureListenPort(pinned))
 	if err != nil {
 		t.Fatalf("NewNode: %v", err)
 	}
 	if code := stopped.HostAnonymousRoom(anonRoom, nil, key); code != MOSS_ERR_NOT_STARTED {
 		t.Fatalf("stopped node: %d", code)
 	}
-	node := startOverlayNode(t, "own-room")
+	unpinned := startOverlayNode(t, "own-room")
+	if code := unpinned.JoinAnonymousRoom(anonRoom, nil, public); code != MOSS_ERR_CONFIG_INVALID {
+		t.Fatalf("a node without pinned cores joined an anonymous room: %d", code)
+	}
+	node := startOverlayNodeWithConfig(t, "own-room", pinned)
 	mustOK(t, "JoinRoom", node.JoinRoom("plain", nil))
 	for name, code := range map[string]int32{
 		"short host key":   node.HostAnonymousRoom(anonRoom, nil, key[:31]),
@@ -357,6 +368,7 @@ func TestAnonymousRoomPassesTransportPSKGate(t *testing.T) {
 		cfg := overlayTestConfig()
 		cfg.Security.PSKHandshake = true
 		cfg.StaticPeers = static
+		cfg.AnonymousRoomCores = static
 		n, err := NewNode("gated-network", []byte("network secret"), withFixtureListenPort(cfg))
 		if err != nil {
 			t.Fatalf("NewNode: %v", err)
@@ -376,4 +388,28 @@ func TestAnonymousRoomPassesTransportPSKGate(t *testing.T) {
 	mustOK(t, "JoinAnonymousRoom", opener.JoinAnonymousRoom(anonRoom, nil, key.Public().(ed25519.PublicKey)))
 	mustOK(t, "subscribe req", opener.SubscribeRoom(anonRoom, "req"))
 	publishUntil(t, opener, "req", "hello", gotOwner, delivery{"req", "hello"})
+}
+
+// Anyone can announce itself as a core with an id next to a room's lookup key;
+// a room still attaches only to the pinned cores, and every node orders that
+// list the same way whatever it has learned.
+func TestAnonymousRoomsAttachOnlyToPinnedCores(t *testing.T) {
+	cores := startCores(t, 3)
+	stranger := startOverlayNode(t, "substrate")
+	key := newHostKey(t)
+	owner := startParent(t, cores...)
+	opener := startParent(t, cores[2], cores[1], cores[0])
+	owner.handleEnvelope(owner.peerByID(cores[0].localPeerID()), stranger.signSupernodeEnvelope(gossip.Envelope{
+		Type: gossip.TypeSupernodeAnnounce, AdvertisedPeerID: stranger.localPeerID(), AdvertisedAddr: nodeAddr(stranger),
+		AdvertisedNATType: string(nat.TypePublic), AdvertisedReachable: true, AdvertisedRelayCapable: true,
+	}))
+	mustOK(t, "host", owner.HostAnonymousRoom(anonRoom, nil, key))
+	mustOK(t, "join", opener.JoinAnonymousRoom(anonRoom, nil, key.Public().(ed25519.PublicKey)))
+	host, guest := owner.anonymousChild(anonRoom), opener.anonymousChild(anonRoom)
+	if host.anon.mayDial(nodeAddr(stranger)) {
+		t.Fatal("an announced core became dialable for an anonymous room")
+	}
+	if a, b := host.anon.orderedSeeds(), guest.anon.orderedSeeds(); strings.Join(a, " ") != strings.Join(b, " ") || len(a) != 3 {
+		t.Fatalf("host seeds %v, guest seeds %v", a, b)
+	}
 }

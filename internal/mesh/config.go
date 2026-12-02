@@ -70,6 +70,11 @@ type Config struct {
 	ListenPort          int      `json:"listen_port"`
 	MaxPeers            int      `json:"max_peers"`
 	StaticPeers         []string `json:"static_peers"`
+	// AnonymousRoomCores pins the cores ("host:port") anonymous rooms attach
+	// to; nothing learned from the network is ever used instead. Anyone can
+	// announce itself as a core with an id next to a room's record key, so
+	// without this list HostAnonymousRoom and JoinAnonymousRoom are refused.
+	AnonymousRoomCores  []string `json:"anonymous_room_cores"`
 	BootstrapTimeoutSec int      `json:"bootstrap_timeout_sec"`
 	// ExplicitRetryMaxSec opts into exponential offline-target retries (0 keeps fixed gaps).
 	ExplicitRetryMaxSec int  `json:"explicit_retry_max_sec"`

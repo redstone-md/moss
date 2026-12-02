@@ -12,7 +12,7 @@ const anonymousMaxPeers = 64
 // HostAnonymousRoom listens in room under a throwaway identity. Guests find
 // it only through records signed by hostKey, and reach it through relay
 // sessions; they learn neither this node's id nor its address. The node must
-// be started. SubscribeRoom, PublishRoom and UnsubscribeRoom work on the room
+// be started and configured with AnonymousRoomCores. SubscribeRoom, PublishRoom and UnsubscribeRoom work on the room
 // as on any other; LeaveRoom and Stop end it, and Start does not restore it.
 // Calling again with the same room, PSK and key is a no-op.
 func (n *Node) HostAnonymousRoom(room string, psk []byte, hostKey ed25519.PrivateKey) int32 {
@@ -35,7 +35,7 @@ func (n *Node) JoinAnonymousRoom(room string, psk []byte, hostPublic ed25519.Pub
 }
 
 func (n *Node) startAnonymousRoom(room string, psk []byte, posture *anonymousPosture) int32 {
-	if room == "" || room == n.meshID {
+	if room == "" || room == n.meshID || len(n.config.AnonymousRoomCores) == 0 {
 		return MOSS_ERR_CONFIG_INVALID
 	}
 	n.mu.RLock()
@@ -123,38 +123,11 @@ func (n *Node) newAnonymousChild(room string, psk []byte, posture *anonymousPost
 	}
 	posture.lookupKey = anonymousLookupKey(child.roomKey, posture.hostPublic)
 	posture.transportPSK = n.transportHandshakePSK()
-	posture.seeds = n.anonymousSeedCatalog
+	// Only the pinned cores: ids learned from the network are self-chosen, so
+	// a link holder could place one next to any room's lookup key.
+	posture.seeds = append([]string(nil), n.config.AnonymousRoomCores...)
 	child.anon = posture
 	return child, nil
-}
-
-// anonymousSeedCatalog lists the cores this node's children may attach to:
-// configured static peers, and every publicly reachable peer it knows of as a
-// fallback.
-func (n *Node) anonymousSeedCatalog() []anonymousSeed {
-	n.mu.RLock()
-	defer n.mu.RUnlock()
-	seeds := make([]anonymousSeed, 0, len(n.config.StaticPeers)+len(n.knownPeers))
-	listed := make(map[string]struct{}, cap(seeds))
-	idAt := make(map[string]string, len(n.knownPeers))
-	for id, info := range n.knownPeers {
-		if info.addr == "" {
-			continue
-		}
-		idAt[info.addr] = id
-	}
-	for _, addr := range n.config.StaticPeers {
-		if _, dup := listed[addr]; !dup && addr != "" {
-			seeds = append(seeds, anonymousSeed{id: idAt[addr], addr: addr, configured: true})
-			listed[addr] = struct{}{}
-		}
-	}
-	for id, info := range n.knownPeers {
-		if _, dup := listed[info.addr]; !dup && info.publicReachable && info.addr != "" {
-			seeds = append(seeds, anonymousSeed{id: id, addr: info.addr})
-		}
-	}
-	return seeds
 }
 
 // forwardAnonymousMessage hands a child's delivery to this node's message

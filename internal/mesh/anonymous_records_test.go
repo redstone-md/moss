@@ -3,9 +3,7 @@ package mesh
 import (
 	"crypto/ed25519"
 	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -131,24 +129,6 @@ func TestGuestReachesOnlyVerifiedHosts(t *testing.T) {
 	}
 	if elsewhere.peerByID(guest.localPeerID()) != nil || guest.anon.mayDial(nodeAddr(elsewhere)) {
 		t.Fatal("guest reached a core only a forged record named")
-	}
-}
-
-// Anyone can announce itself as a core and grind an id next to a room's
-// lookup key; the operator's configured cores still come first.
-func TestAnonymousSeedsPreferConfiguredCores(t *testing.T) {
-	announced := newHostKey(t).Public().(ed25519.PublicKey)
-	nearest, _ := overlay.IDFromHex(hex.EncodeToString(announced))
-	posture := &anonymousPosture{lookupKey: nearest, seeds: func() []anonymousSeed {
-		return []anonymousSeed{
-			{id: hex.EncodeToString(announced), addr: "203.0.113.66:4000"},
-			{addr: "203.0.113.2:4000", configured: true},
-			{id: hex.EncodeToString(newHostKey(t).Public().(ed25519.PublicKey)), addr: "203.0.113.1:4000", configured: true},
-		}
-	}}
-	want := []string{"203.0.113.1:4000", "203.0.113.2:4000", "203.0.113.66:4000"}
-	if got := posture.orderedSeeds(); strings.Join(got, " ") != strings.Join(want, " ") {
-		t.Fatalf("seed order %v, want %v", got, want)
 	}
 }
 

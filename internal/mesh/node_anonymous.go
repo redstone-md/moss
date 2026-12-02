@@ -34,15 +34,6 @@ const anonymousMaxCarriers = 2
 // errAnonymousDial refuses a dial outside a hidden node's allowlist.
 var errAnonymousDial = errors.New("mesh: anonymous node dials only its seeds and verified host attachments")
 
-// anonymousSeed is a core a hidden node may attach to. id is empty when the
-// parent knows the address but not yet the identity behind it. configured
-// marks an operator's static peer: anyone can announce itself as a core and
-// grind an id near a room's lookup key, but not get into the configuration.
-type anonymousSeed struct {
-	id, addr   string
-	configured bool
-}
-
 // anonymousPosture marks a node as a hidden participant of one anonymous room.
 // It is fixed at construction; the guest's verified-host state has its own
 // lock, which is never held while calling into the node.
@@ -56,8 +47,8 @@ type anonymousPosture struct {
 	// transportPSK is the parent's handshake gate, so a child reaches the
 	// same cores its parent does.
 	transportPSK []byte
-	// seeds reads the parent's core catalog at dial time.
-	seeds func() []anonymousSeed
+	// seeds are the parent's pinned cores (Config.AnonymousRoomCores).
+	seeds []string
 
 	mu       sync.Mutex
 	dialable map[string]struct{} // attachments named by verified host records
@@ -83,8 +74,8 @@ func (a *anonymousPosture) mayDial(addr string) bool {
 	if verified {
 		return true
 	}
-	for _, seed := range a.seeds() {
-		if seed.addr == addr {
+	for _, seed := range a.seeds {
+		if seed == addr {
 			return true
 		}
 	}
