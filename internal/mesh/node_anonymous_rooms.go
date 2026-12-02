@@ -12,13 +12,15 @@ const anonymousMaxPeers = 64
 // HostAnonymousRoom listens in room under a throwaway identity. Guests find
 // it only through records signed by hostKey, and reach it through relay
 // sessions; they learn neither this node's id nor its address. The node must
-// be started and configured with AnonymousRoomCores. SubscribeRoom, PublishRoom and UnsubscribeRoom work on the room
-// as on any other; LeaveRoom and Stop end it, and Start does not restore it.
-// Calling again with the same room, PSK and key is a no-op.
+// be started and configured with AnonymousRoomCores. SubscribeRoom,
+// PublishRoom and UnsubscribeRoom work on the room as on any other; LeaveRoom
+// and Stop end it, and Start does not restore it. Calling again with the same
+// room, PSK and key is a no-op. The room keeps its own copy of the key.
 func (n *Node) HostAnonymousRoom(room string, psk []byte, hostKey ed25519.PrivateKey) int32 {
 	if len(hostKey) != ed25519.PrivateKeySize {
 		return MOSS_ERR_CONFIG_INVALID
 	}
+	hostKey = bytes.Clone(hostKey)
 	public, _ := hostKey.Public().(ed25519.PublicKey)
 	return n.startAnonymousRoom(room, psk, &anonymousPosture{role: anonymousHost, hostKey: hostKey, hostPublic: public})
 }
@@ -31,7 +33,7 @@ func (n *Node) JoinAnonymousRoom(room string, psk []byte, hostPublic ed25519.Pub
 	if len(hostPublic) != ed25519.PublicKeySize {
 		return MOSS_ERR_CONFIG_INVALID
 	}
-	return n.startAnonymousRoom(room, psk, &anonymousPosture{role: anonymousGuest, hostPublic: hostPublic})
+	return n.startAnonymousRoom(room, psk, &anonymousPosture{role: anonymousGuest, hostPublic: bytes.Clone(hostPublic)})
 }
 
 func (n *Node) startAnonymousRoom(room string, psk []byte, posture *anonymousPosture) int32 {

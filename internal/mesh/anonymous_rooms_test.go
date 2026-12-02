@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -364,6 +365,26 @@ func TestAnonymousRoomAPI(t *testing.T) {
 	mustOK(t, "Start", node.Start())
 	if node.anonymousChild(anonRoom) != nil {
 		t.Fatal("Start restored an anonymous room")
+	}
+}
+
+// A caller reusing its key buffers after the call leaves the room's keys intact.
+func TestAnonymousRoomKeepsItsOwnKeys(t *testing.T) {
+	cfg := overlayTestConfig()
+	cfg.AnonymousRoomCores = []string{"203.0.113.1:4000"}
+	owner := startOverlayNodeWithConfig(t, "own-room", cfg)
+	opener := startOverlayNodeWithConfig(t, "own-room", cfg)
+	key := newHostKey(t)
+	original := slices.Clone(key)
+	public := slices.Clone(key.Public().(ed25519.PublicKey))
+	mustOK(t, "host", owner.HostAnonymousRoom(anonRoom, nil, key))
+	mustOK(t, "join", opener.JoinAnonymousRoom(anonRoom, nil, public))
+	clear(key)
+	clear(public)
+	host, guest := owner.anonymousChild(anonRoom).anon, opener.anonymousChild(anonRoom).anon
+	hint := signHostRecord(host.hostKey, host.lookupKey, "provider", []string{"203.0.113.1:4000"}, time.Now())
+	if !bytes.Equal(host.hostKey, original) || !verifyHostRecord(guest.hostPublic, guest.lookupKey, "provider", hint, time.Now()) {
+		t.Fatal("the room shares its key buffers with the caller")
 	}
 }
 
