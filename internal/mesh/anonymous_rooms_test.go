@@ -166,6 +166,25 @@ func TestAnonymousRoomSurvivesManySessionsFromOneIP(t *testing.T) {
 	}
 }
 
+// A guest that already reached a host finds the room again soon after the
+// host restarts under a fresh throwaway identity.
+func TestAnonymousRoomGuestFindsRestartedHost(t *testing.T) {
+	cores := startCores(t, 1)
+	key := newHostKey(t)
+	owner, opener := startParent(t, cores...), startParent(t, cores...)
+	gotOwner := inbox(owner)
+	hostOn(t, owner, key, cores...)
+	mustOK(t, "JoinAnonymousRoom", opener.JoinAnonymousRoom(anonRoom, nil, key.Public().(ed25519.PublicKey)))
+	mustOK(t, "subscribe req", opener.SubscribeRoom(anonRoom, "req"))
+	publishUntil(t, opener, "req", "hello", gotOwner, delivery{"req", "hello"})
+
+	mustOK(t, "owner stops", owner.Stop())
+	restarted := startParent(t, cores...)
+	gotRestarted := inbox(restarted)
+	hostOn(t, restarted, key, cores...)
+	publishUntil(t, opener, "req", "again", gotRestarted, delivery{"req", "again"})
+}
+
 // T1 on several cores: parents attached in different orders still meet,
 // because both children attach to the cores nearest the lookup key.
 func TestAnonymousRoomMeetsAcrossCores(t *testing.T) {

@@ -33,7 +33,8 @@ const (
 type anonymousCarrierState struct {
 	failed     map[string]time.Time // seed address -> earliest redial
 	barren     map[string]struct{}  // guest: seeds whose lookup found no host
-	nextLookup time.Time            // guest
+	nextLookup time.Time            // guest: end of the pause after a fruitless walk
+	rediscover time.Time            // guest: next look while it reaches a host
 	idleWalks  int                  // guest: fruitless walks in a row
 	published  string               // host: attachments last published
 }
@@ -132,7 +133,10 @@ func (n *Node) hostCarrierStep(ctx context.Context, state *anonymousCarrierState
 // dropped for the next of the anonymousWalkDepth seeds nearest the key; a walk
 // that finds no host pauses, longer each time, before the next one.
 func (n *Node) guestDiscoveryStep(ctx context.Context, state *anonymousCarrierState, now time.Time) {
-	if now.Before(state.nextLookup) {
+	// A guest that lost every host (one restarted under a fresh identity)
+	// looks again at once instead of waiting out the rediscovery period;
+	// only a fruitless walk pauses it.
+	if now.Before(state.nextLookup) || (now.Before(state.rediscover) && n.reachesAnonymousHost()) {
 		return
 	}
 	seeds := n.anon.orderedSeeds()
@@ -143,7 +147,7 @@ func (n *Node) guestDiscoveryStep(ctx context.Context, state *anonymousCarrierSt
 		fruitful := n.discoverAnonymousHosts(ctx, carriers)
 		if n.reachesAnonymousHost() {
 			state.idleWalks = 0
-			state.nextLookup = now.Add(anonymousRediscoverEvery)
+			state.rediscover = now.Add(anonymousRediscoverEvery)
 			return
 		}
 		for id, addr := range carriers {
