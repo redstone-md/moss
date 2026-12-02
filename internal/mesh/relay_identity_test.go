@@ -9,14 +9,32 @@ import (
 	"github.com/redstone-md/moss/internal/nat"
 )
 
-func TestRelayIdentityHonorsPeerExchangePolicy(t *testing.T) {
+func TestRelayIdentityRefusesGraylistedRecipient(t *testing.T) {
 	node, _, peer, claim := relayIdentityFixture(t)
 	node.handlePeerAnnounce(peer, claim)
 	recorded := newRecordedSession(t)
-	recipient := &peerConn{id: "below-baseline", session: recorded.session}
-	node.scoring.SetApplicationScore(recipient.id, -100)
+	recipient := &peerConn{id: "graylisted", session: recorded.session}
+	node.scoring.SetApplicationScore(recipient.id, 2*gossip.GraylistThreshold)
 	if node.introduceRelayEndpoint(recipient, peer.id) || recorded.writeCount() != 0 {
-		t.Fatal("relay introduction bypassed the peer-exchange score policy")
+		t.Fatal("relay introduced an endpoint to a graylisted recipient")
+	}
+}
+
+// Sessions sharing one public IP (a household, or one device running
+// anonymous rooms next to its own identity) are introduced well past the
+// gossip floor (-10); the colocation penalty does not withhold the claim.
+func TestRelayIdentityIntroducesColocatedRecipient(t *testing.T) {
+	for _, sessions := range []int{2, 4, 16} {
+		t.Run(fmt.Sprint(sessions), func(t *testing.T) {
+			node, _, peer, claim := relayIdentityFixture(t)
+			node.handlePeerAnnounce(peer, claim)
+			recorded := newRecordedSession(t)
+			recipient := &peerConn{id: "colocated", session: recorded.session}
+			node.scoring.ApplyIPColocationPenalty(recipient.id, sessions)
+			if !node.introduceRelayEndpoint(recipient, peer.id) || recorded.writeCount() != 1 {
+				t.Fatalf("relay withheld the endpoint claim from a recipient sharing an IP with %d sessions", sessions)
+			}
+		})
 	}
 }
 
