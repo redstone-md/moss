@@ -264,10 +264,10 @@ Anonymous rooms attach only to the cores pinned in the node config,
 network: anyone can announce itself as a core with an id next to a room's
 record key. Hosts and guests meet at the pinned cores nearest the room's
 record key (by a hash of each configured address), so every installation of an
-application must pin the same list. Deployed cores should
-introduce relay endpoints that share a public IP (moss after
-`fix(mesh): relays introduce endpoints that share a public IP`): the room's
-identity usually shares cores with the node's own. Older libraries lack these
+application must pin the same list. The pinned cores must run moss with
+`fix(mesh): relay introduction ignores shared-IP colocation`: a room's
+identity shares the device's public IP and cores, and older cores stop
+relaying for an IP once it holds a few sessions there. Older libraries lack these
 symbols. The Go API is `HostAnonymousRoom` / `JoinAnonymousRoom`.
 
 ### `Moss_SubscribeRoom`

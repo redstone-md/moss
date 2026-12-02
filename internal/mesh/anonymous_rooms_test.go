@@ -134,6 +134,35 @@ func TestAnonymousRoomDeliversRequestsAndReplies(t *testing.T) {
 	publishUntil(t, owner2, "reply-7f3a", "answer", gotOpener, delivery{"reply-7f3a", "answer"})
 }
 
+// One household at one core: a device's own node, its host room, another
+// device's node with a guest room and a bystander share a public IP, so the
+// core scores each of these sessions -5 per other one (-20, below the gossip
+// floor). The core still introduces the relay endpoints.
+func TestAnonymousRoomSurvivesManySessionsFromOneIP(t *testing.T) {
+	const sessions = 5
+	cores := startCores(t, 1)
+	core := cores[0]
+	core.SetScoringCallback(func(_ [32]byte, base float64) float64 {
+		return base - 5*(sessions-1) // gossip.ipColocationPenaltyWeight per extra session
+	})
+	key := newHostKey(t)
+	owner, opener := startParent(t, cores...), startParent(t, cores...)
+	startParent(t, cores...)
+	gotOwner, gotOpener := inbox(owner), inbox(opener)
+	hostOn(t, owner, key, cores...)
+	mustOK(t, "JoinAnonymousRoom", opener.JoinAnonymousRoom(anonRoom, nil, key.Public().(ed25519.PublicKey)))
+	mustOK(t, "subscribe req", opener.SubscribeRoom(anonRoom, "req"))
+	mustOK(t, "subscribe reply", opener.SubscribeRoom(anonRoom, "reply-9c1e"))
+	publishUntil(t, opener, "req", "hello", gotOwner, delivery{"req", "hello"})
+	publishUntil(t, owner, "reply-9c1e", "answer", gotOpener, delivery{"reply-9c1e", "answer"})
+	core.mu.RLock()
+	direct := core.directPeerCountLocked()
+	core.mu.RUnlock()
+	if direct < sessions {
+		t.Fatalf("core holds %d direct sessions, want %d", direct, sessions)
+	}
+}
+
 // T1 on several cores: parents attached in different orders still meet,
 // because both children attach to the cores nearest the lookup key.
 func TestAnonymousRoomMeetsAcrossCores(t *testing.T) {
