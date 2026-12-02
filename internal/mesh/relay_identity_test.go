@@ -9,14 +9,32 @@ import (
 	"github.com/redstone-md/moss/internal/nat"
 )
 
-func TestRelayIdentityHonorsPeerExchangePolicy(t *testing.T) {
+func TestRelayIdentityRefusesRecipientBelowGossipFloor(t *testing.T) {
 	node, _, peer, claim := relayIdentityFixture(t)
 	node.handlePeerAnnounce(peer, claim)
 	recorded := newRecordedSession(t)
-	recipient := &peerConn{id: "below-baseline", session: recorded.session}
+	recipient := &peerConn{id: "below-gossip-floor", session: recorded.session}
 	node.scoring.SetApplicationScore(recipient.id, -100)
 	if node.introduceRelayEndpoint(recipient, peer.id) || recorded.writeCount() != 0 {
-		t.Fatal("relay introduction bypassed the peer-exchange score policy")
+		t.Fatal("relay introduction bypassed the gossip score floor")
+	}
+}
+
+// Two or three sessions from one public IP (a household, or one process with
+// a second identity) score -5 or -10 at the relay. They must still be
+// introduced, or the relay forwards the request and then tears it down.
+func TestRelayIdentityIntroducesColocatedRecipient(t *testing.T) {
+	for _, sessions := range []int{2, 3} {
+		t.Run(fmt.Sprint(sessions), func(t *testing.T) {
+			node, _, peer, claim := relayIdentityFixture(t)
+			node.handlePeerAnnounce(peer, claim)
+			recorded := newRecordedSession(t)
+			recipient := &peerConn{id: "colocated", session: recorded.session}
+			node.scoring.ApplyIPColocationPenalty(recipient.id, sessions)
+			if !node.introduceRelayEndpoint(recipient, peer.id) || recorded.writeCount() != 1 {
+				t.Fatalf("relay withheld the endpoint claim from a recipient sharing an IP with %d sessions", sessions)
+			}
+		})
 	}
 }
 

@@ -35,6 +35,11 @@ func (n *Node) rememberPeerSelfAnnouncement(peer *peerConn, env gossip.Envelope)
 // Introduce the requested endpoint before relay control. Synchronous writes
 // avoid an outbound queue letting control overtake the key claim. Lost or
 // reordered UDP claims still fail closed at relayed-peer admission.
+//
+// The recipient asked for (or accepted) this relay, so the claim is gated by
+// the gossip floor, not the non-negative peer-exchange baseline. Sessions
+// sharing one public IP score -5 per extra session; a baseline gate made the
+// relay forward a request and then tear it down for every household.
 func (n *Node) introduceRelayEndpoint(recipient *peerConn, endpointID string) bool {
 	n.mu.RLock()
 	endpoint := n.peers[endpointID]
@@ -47,7 +52,7 @@ func (n *Node) introduceRelayEndpoint(recipient *peerConn, endpointID string) bo
 		// Legacy/forwarded sessions may already know each other's keys.
 		return true
 	}
-	if recipient == nil || !n.canSharePeerExchangeWithPeer(recipient.id) {
+	if recipient == nil || !n.canGossipWithPeer(recipient.id) {
 		return false
 	}
 	return n.sendEnvelope(recipient, *claim)

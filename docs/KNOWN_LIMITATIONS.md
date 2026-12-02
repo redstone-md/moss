@@ -64,6 +64,13 @@ This document exists to keep repository claims aligned with current runtime beha
   session down — the opener gets an honest failure, not a half-open session.
   Transit through a relay is available only when a relay-capable
   (public-reachable) peer is connected; there is no infrastructure relay.
+- A relay introduces an endpoint only while that endpoint's score at the
+  relay stays at or above the gossip floor (-10). Each extra session from
+  the same public IP costs -5, so up to three sessions behind one address
+  (a household, or a process with a second identity) relay normally; a
+  fourth falls below the floor at that relay. Relays older than this rule
+  required a non-negative score, so two sessions from one IP could not relay
+  through them.
 
 ### Directed payloads (DMs) and rooms
 
