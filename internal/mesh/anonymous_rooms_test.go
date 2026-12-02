@@ -99,7 +99,13 @@ func hostOn(t *testing.T, parent *Node, key ed25519.PrivateKey, cores ...*Node) 
 // publishUntil republishes until want arrives in got or the deadline passes.
 func publishUntil(t *testing.T, from *Node, channel, payload string, got <-chan delivery, want delivery) {
 	t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
+	publishWithin(t, 20*time.Second, from, channel, payload, got, want)
+}
+
+// publishWithin is publishUntil with its own deadline.
+func publishWithin(t *testing.T, limit time.Duration, from *Node, channel, payload string, got <-chan delivery, want delivery) {
+	t.Helper()
+	deadline := time.Now().Add(limit)
 	for time.Now().Before(deadline) {
 		from.PublishRoom(anonRoom, channel, []byte(payload))
 		timer := time.After(250 * time.Millisecond)
@@ -167,7 +173,8 @@ func TestAnonymousRoomSurvivesManySessionsFromOneIP(t *testing.T) {
 }
 
 // A guest that already reached a host finds the room again soon after the
-// host restarts under a fresh throwaway identity.
+// host restarts under a fresh throwaway identity, even though the stopped
+// host's record still verifies at the core and the guest walked on it first.
 func TestAnonymousRoomGuestFindsRestartedHost(t *testing.T) {
 	cores := startCores(t, 1)
 	key := newHostKey(t)
@@ -179,10 +186,16 @@ func TestAnonymousRoomGuestFindsRestartedHost(t *testing.T) {
 	publishUntil(t, opener, "req", "hello", gotOwner, delivery{"req", "hello"})
 
 	mustOK(t, "owner stops", owner.Stop())
+	guest := opener.anonymousChild(anonRoom)
+	deadline := time.Now().Add(10 * time.Second)
+	for guest.reachesAnonymousHost() && time.Now().Before(deadline) {
+		time.Sleep(25 * time.Millisecond)
+	}
+	time.Sleep(3 * anonymousTick) // walks on the stopped host's record, which cannot be reached
 	restarted := startParent(t, cores...)
 	gotRestarted := inbox(restarted)
 	hostOn(t, restarted, key, cores...)
-	publishUntil(t, opener, "req", "again", gotRestarted, delivery{"req", "again"})
+	publishWithin(t, 8*time.Second, opener, "req", "again", gotRestarted, delivery{"req", "again"})
 }
 
 // T1 on several cores: parents attached in different orders still meet,
