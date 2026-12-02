@@ -112,6 +112,7 @@ node_network_probe.go         address utility and probe helpers used by Node
 node_maintenance.go           latency probing, pruning, housekeeping
 node_overlay.go               Kademlia overlay orchestration (lookups, STORE, republish)
 node_room.go                  room keys, topic sealing, room invites
+node_anonymous*.go            anonymous rooms: hidden child nodes, signed host records, carrier walk
 node_veil.go                  Veil "Reality" DPI-masked bearer (non-js builds)
 node_game.go                  game preset: binary snapshot codec, latest-sequence-wins filter
 node_stat.go                  per-epoch telemetry contribution to the stat CRDT
