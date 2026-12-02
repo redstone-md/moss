@@ -417,7 +417,7 @@ func (n *Node) Stop() int32 {
 // JoinRoom adds a room this node can subscribe and publish in, alongside the
 // one it was constructed with. Idempotent.
 func (n *Node) JoinRoom(meshID string, psk []byte) int32 {
-	if meshID == "" || meshID == n.meshID || n.anonymousChild(meshID) != nil {
+	if meshID == "" || meshID == n.meshID {
 		return MOSS_ERR_CONFIG_INVALID
 	}
 	if !n.joinRoom(meshID, psk) {

@@ -3,7 +3,9 @@ package mesh
 import (
 	"bytes"
 	"crypto/ed25519"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -342,6 +344,10 @@ func TestAnonymousRoomAPI(t *testing.T) {
 			t.Errorf("%s: code %d", name, code)
 		}
 	}
+	_, _ = node.CreateRoomInvite(anonRoom, strings.Repeat("ab", 32))
+	if heldAsPlainRoom(node, anonRoom) {
+		t.Fatal("an invite took a plain key for an anonymous room")
+	}
 	mustOK(t, "LeaveRoom", node.LeaveRoom(anonRoom))
 	if node.anonymousChild(anonRoom) != nil || isStarted(child) {
 		t.Fatal("LeaveRoom left the child running")
@@ -359,6 +365,32 @@ func TestAnonymousRoomAPI(t *testing.T) {
 	if node.anonymousChild(anonRoom) != nil {
 		t.Fatal("Start restored an anonymous room")
 	}
+}
+
+// A plain join racing an anonymous room for one id leaves only one of them.
+func TestAnonymousRoomAndPlainJoinExcludeEachOther(t *testing.T) {
+	cfg := overlayTestConfig()
+	cfg.AnonymousRoomCores = []string{"203.0.113.1:4000"}
+	node := startOverlayNodeWithConfig(t, "own-room", cfg)
+	key := newHostKey(t)
+	for i := range 20 {
+		room := fmt.Sprintf("contested-%d", i)
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() { defer wg.Done(); node.JoinRoom(room, nil) }()
+		go func() { defer wg.Done(); node.HostAnonymousRoom(room, nil, key) }()
+		wg.Wait()
+		if heldAsPlainRoom(node, room) && node.anonymousChild(room) != nil {
+			t.Fatalf("%s is both a plain and an anonymous room", room)
+		}
+	}
+}
+
+func heldAsPlainRoom(n *Node, room string) bool {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	_, held := n.rooms[room]
+	return held
 }
 
 func isStarted(n *Node) bool {
