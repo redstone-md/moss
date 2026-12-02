@@ -69,7 +69,8 @@ This document exists to keep repository claims aligned with current runtime beha
   a second identity); the -5 per extra session colocation penalty still
   applies to gossip and peer selection, and `relay_max_sessions` bounds the
   load. Relays older than this rule required a non-negative score, so two
-  sessions from one IP could not relay through them.
+  sessions from one IP usually could not relay through them; positive mesh
+  time or delivery scores sometimes offset the penalty.
 
 ### Directed payloads (DMs) and rooms
 
