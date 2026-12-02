@@ -15,8 +15,11 @@ type Listener struct {
 }
 
 func Listen(port int) (*Listener, int, error) {
-	addr := listenAddr(port)
-	ln, err := net.Listen("tcp4", addr)
+	return listenTCP(listenHost(), port)
+}
+
+func listenTCP(host string, port int) (*Listener, int, error) {
+	ln, err := net.Listen("tcp4", net.JoinHostPort(host, strconv.Itoa(port)))
 	if err != nil {
 		return nil, 0, err
 	}
@@ -48,7 +51,7 @@ func ListenPair(port int, cfg HandshakeConfig) (*Listener, *UDPListener, int, er
 			time.Sleep(time.Duration(attempt+1) * 5 * time.Millisecond)
 			continue
 		}
-		ln, _, tcpErr := Listen(actualPort)
+		ln, _, tcpErr := listenTCP(cfg.listenHost(), actualPort)
 		if tcpErr == nil {
 			return ln, udpListener, actualPort, nil
 		}
@@ -86,7 +89,7 @@ func ListenMasqPair(port int, coverSNI string, cfg HandshakeConfig) (*MasqListen
 	}
 	var lastErr error
 	for attempt := 0; attempt < attempts; attempt++ {
-		masq, err := MasqListen(net.JoinHostPort("", strconv.Itoa(port)), coverSNI)
+		masq, err := MasqListen(net.JoinHostPort(masqHost(cfg), strconv.Itoa(port)), coverSNI)
 		if err == nil {
 			udpListener, actualPort, udpErr := ListenUDP(masq.Addr().(*net.TCPAddr).Port, cfg)
 			if udpErr == nil {
@@ -114,12 +117,17 @@ func listenHost() string {
 	return "0.0.0.0"
 }
 
-func listenAddr(port int) string {
-	return net.JoinHostPort(listenHost(), strconv.Itoa(port))
+// masqHost keeps the masquerade's historical all-interfaces bind unless the
+// config confines the node to loopback.
+func masqHost(cfg HandshakeConfig) string {
+	if cfg.LoopbackOnly {
+		return cfg.listenHost()
+	}
+	return ""
 }
 
-func listenUDPAddr(port int) (*net.UDPAddr, error) {
-	return net.ResolveUDPAddr("udp4", listenAddr(port))
+func listenUDPAddr(host string, port int) (*net.UDPAddr, error) {
+	return net.ResolveUDPAddr("udp4", net.JoinHostPort(host, strconv.Itoa(port)))
 }
 
 func RunningGoTest() bool {

@@ -161,7 +161,7 @@ type udpCarrier struct {
 const udpSendBufferBytes = 1 << 20
 
 func ListenUDP(port int, cfg HandshakeConfig) (*UDPListener, int, error) {
-	addr, err := listenUDPAddr(port)
+	addr, err := listenUDPAddr(cfg.listenHost(), port)
 	if err != nil {
 		return nil, 0, err
 	}
