@@ -63,7 +63,18 @@ type waitingAttemptKey struct{}
 
 // SetActivityMode accepts an asynchronous policy change without recreating the
 // node or host-owned state. Connectivity is reported separately by MeshInfo.
+// Anonymous rooms follow their node's mode.
 func (n *Node) SetActivityMode(mode ActivityMode) int32 {
+	code := n.setActivityMode(mode)
+	if code == MOSS_OK {
+		for _, child := range n.anonymousChildren() {
+			child.SetActivityMode(mode)
+		}
+	}
+	return code
+}
+
+func (n *Node) setActivityMode(mode ActivityMode) int32 {
 	if mode != ActivityActive && mode != ActivityWaiting {
 		return MOSS_ERR_ACTIVITY_MODE_INVALID
 	}

@@ -321,6 +321,7 @@ func (n *Node) Stop() int32 {
 		return MOSS_ERR_NOT_STARTED
 	}
 	n.started = false
+	anonymous := n.takeAnonymousChildrenLocked()
 	n.activity.rendezvous = nil
 	n.activity.presencePeers = [2]*peerConn{}
 	n.activity.presenceAt = time.Time{}
@@ -367,6 +368,9 @@ func (n *Node) Stop() int32 {
 	n.relayConsumers = make(map[string]*relayConsumer)
 	n.suppress = make(map[string]map[string]time.Time)
 	n.mu.Unlock()
+	for _, child := range anonymous {
+		child.Stop()
+	}
 	cancel()
 	if listener != nil {
 		_ = listener.Close()
@@ -413,7 +417,7 @@ func (n *Node) Stop() int32 {
 // JoinRoom adds a room this node can subscribe and publish in, alongside the
 // one it was constructed with. Idempotent.
 func (n *Node) JoinRoom(meshID string, psk []byte) int32 {
-	if meshID == "" || meshID == n.meshID {
+	if meshID == "" || meshID == n.meshID || n.anonymousChild(meshID) != nil {
 		return MOSS_ERR_CONFIG_INVALID
 	}
 	if !n.joinRoom(meshID, psk) {
@@ -425,8 +429,12 @@ func (n *Node) JoinRoom(meshID string, psk []byte) int32 {
 // LeaveRoom drops a joined room's key. Subscriptions made in it stop resolving,
 // so anything still arriving for it is dropped rather than delivered. Callers
 // should Unsubscribe first if they want the mesh told; this only forgets the
-// key. The node's own room cannot be left.
+// key. Leaving an anonymous room stops the node that served it. The node's own
+// room cannot be left.
 func (n *Node) LeaveRoom(meshID string) int32 {
+	if n.leaveAnonymousRoom(meshID) {
+		return MOSS_OK
+	}
 	if !n.leaveRoom(meshID) {
 		return MOSS_ERR_NOT_IN_ROOM
 	}
@@ -529,6 +537,9 @@ func (n *Node) Subscribe(channel string) int32 {
 // own. Every room a caller names must have been joined first, or the topic
 // cannot be computed at all.
 func (n *Node) SubscribeRoom(meshID, channel string) int32 {
+	if child := n.anonymousChild(meshID); child != nil {
+		return child.SubscribeRoom("", channel)
+	}
 	if !validChannel(channel) {
 		return MOSS_ERR_INVALID_CHANNEL
 	}
@@ -550,6 +561,9 @@ func (n *Node) Unsubscribe(channel string) int32 {
 }
 
 func (n *Node) UnsubscribeRoom(meshID, channel string) int32 {
+	if child := n.anonymousChild(meshID); child != nil {
+		return child.UnsubscribeRoom("", channel)
+	}
 	if !validChannel(channel) {
 		return MOSS_ERR_INVALID_CHANNEL
 	}
@@ -613,6 +627,9 @@ func (n *Node) PublishTrace(meshID, channel string, data []byte, traceID string)
 }
 
 func (n *Node) publishRoomTrace(meshID, channel string, data []byte, traceID string) int32 {
+	if child := n.anonymousChild(meshID); child != nil {
+		return child.publishRoomTrace("", channel, data, traceID)
+	}
 	if !validChannel(channel) {
 		return MOSS_ERR_INVALID_CHANNEL
 	}
