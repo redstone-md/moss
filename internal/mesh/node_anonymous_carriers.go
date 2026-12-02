@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/redstone-md/moss/internal/gossip"
@@ -26,6 +27,10 @@ const (
 	anonymousWalkDepth = 4
 	// anonymousWalkPauseMax caps the doubling pause between fruitless walks.
 	anonymousWalkPauseMax = 5 * time.Minute
+	// anonymousUnreachedRetry spaces lookups while verified host records
+	// name hosts the guest cannot reach: usually a host that just stopped,
+	// whose record outlives it and whose replacement may publish any moment.
+	anonymousUnreachedRetry = 3 * time.Second
 )
 
 // anonymousCarrierState is the carrier loop's own bookkeeping; only the loop
@@ -33,7 +38,8 @@ const (
 type anonymousCarrierState struct {
 	failed     map[string]time.Time // seed address -> earliest redial
 	barren     map[string]struct{}  // guest: seeds whose lookup found no host
-	nextLookup time.Time            // guest
+	nextLookup time.Time            // guest: end of the pause after a fruitless walk
+	rediscover time.Time            // guest: next look while it reaches a host
 	idleWalks  int                  // guest: fruitless walks in a row
 	published  string               // host: attachments last published
 }
@@ -132,18 +138,23 @@ func (n *Node) hostCarrierStep(ctx context.Context, state *anonymousCarrierState
 // dropped for the next of the anonymousWalkDepth seeds nearest the key; a walk
 // that finds no host pauses, longer each time, before the next one.
 func (n *Node) guestDiscoveryStep(ctx context.Context, state *anonymousCarrierState, now time.Time) {
-	if now.Before(state.nextLookup) {
+	// A guest that lost every host (one restarted under a fresh identity)
+	// looks again at once instead of waiting out the rediscovery period;
+	// only a fruitless walk pauses it.
+	if now.Before(state.nextLookup) || (now.Before(state.rediscover) && n.reachesAnonymousHost()) {
 		return
 	}
 	seeds := n.anon.orderedSeeds()
 	seeds = seeds[:min(len(seeds), anonymousWalkDepth)]
 	isBarren := func(addr string) bool { _, barren := state.barren[addr]; return barren }
 	carriers := n.carrierAddrs()
+	unreached := false
 	if len(carriers) > 0 {
 		fruitful := n.discoverAnonymousHosts(ctx, carriers)
+		unreached = len(fruitful) > 0
 		if n.reachesAnonymousHost() {
 			state.idleWalks = 0
-			state.nextLookup = now.Add(anonymousRediscoverEvery)
+			state.rediscover = now.Add(anonymousRediscoverEvery)
 			return
 		}
 		for id, addr := range carriers {
@@ -157,6 +168,11 @@ func (n *Node) guestDiscoveryStep(ctx context.Context, state *anonymousCarrierSt
 		return // look at the fresh carrier on the next tick
 	}
 	clear(state.barren)
+	if unreached {
+		// Not a fruitless walk: the room has hosts, just none reachable yet.
+		state.nextLookup = now.Add(anonymousUnreachedRetry)
+		return
+	}
 	state.nextLookup = now.Add(min(overlayTopicDiscoveryEvery<<state.idleWalks, anonymousWalkPauseMax))
 	state.idleWalks = min(state.idleWalks+1, 8)
 }
@@ -194,12 +210,16 @@ func (n *Node) discoverAnonymousHosts(ctx context.Context, carriers map[string]s
 			hosts[providerID] = hint
 		}
 	}
+	// In parallel: a stopped host's record outlives it, and its relay attempt
+	// runs to the handshake timeout, which must not hold up its replacement.
+	var reaching sync.WaitGroup
 	for providerID, hint := range hosts {
 		n.anon.trustHost(providerID, hint.Attachments)
 		if n.peerByID(providerID) == nil {
-			n.reachPeerViaHint(ctx, providerID, hint)
+			reaching.Go(func() { n.reachPeerViaHint(ctx, providerID, hint) })
 		}
 	}
+	reaching.Wait()
 	return fruitful
 }
 
