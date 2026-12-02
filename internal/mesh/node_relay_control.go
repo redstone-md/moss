@@ -25,7 +25,7 @@ const relayMigrationGracePeriod = time.Second
 const maxRelayPayloadBytes = 190 * 1024
 
 func (n *Node) handleRelayRequest(peer *peerConn, env gossip.Envelope) {
-	if n.waitingRequested() && env.RelayTarget != n.localPeerID() {
+	if n.restrained() && env.RelayTarget != n.localPeerID() {
 		return
 	}
 	if env.RelaySession == "" || env.RelaySource == "" || env.RelayTarget == "" {
@@ -33,6 +33,10 @@ func (n *Node) handleRelayRequest(peer *peerConn, env gossip.Envelope) {
 	}
 	if env.RelayTarget == n.localPeerID() {
 		if peer == nil || !verifyRelayRequestEnvelope(env) {
+			return
+		}
+		if n.refusesInboundRelay() {
+			n.refuseRelayRequest(peer, env)
 			return
 		}
 		session := relayLocalSession{
@@ -62,12 +66,7 @@ func (n *Node) handleRelayRequest(peer *peerConn, env gossip.Envelope) {
 			// refuse with a close, not an accept that would leave the
 			// opener holding a half-open session. The opener's
 			// handleRelayClose tears it down.
-			n.sendEnvelope(peer, gossip.Envelope{
-				Type:         gossip.TypeRelayClose,
-				RelaySession: env.RelaySession,
-				RelaySource:  env.RelayTarget,
-				RelayTarget:  env.RelaySource,
-			})
+			n.refuseRelayRequest(peer, env)
 			return
 		}
 		if !n.sendRelayControlWithIdentity(peer, n.signRelayAcceptEnvelope(gossip.Envelope{
@@ -100,8 +99,18 @@ func (n *Node) handleRelayRequest(peer *peerConn, env gossip.Envelope) {
 	}
 }
 
+// refuseRelayRequest answers a relay request aimed at this node with a close.
+func (n *Node) refuseRelayRequest(peer *peerConn, env gossip.Envelope) {
+	n.sendEnvelope(peer, gossip.Envelope{
+		Type:         gossip.TypeRelayClose,
+		RelaySession: env.RelaySession,
+		RelaySource:  env.RelayTarget,
+		RelayTarget:  env.RelaySource,
+	})
+}
+
 func (n *Node) handleRelayAccept(peer *peerConn, env gossip.Envelope) {
-	if n.waitingRequested() && env.RelayTarget != n.localPeerID() {
+	if n.restrained() && env.RelayTarget != n.localPeerID() {
 		return
 	}
 	if env.RelaySession == "" || env.RelaySource == "" || env.RelayTarget == "" {
@@ -170,7 +179,7 @@ func (n *Node) handleRelayAccept(peer *peerConn, env gossip.Envelope) {
 }
 
 func (n *Node) handleRelayData(peer *peerConn, env gossip.Envelope) {
-	if n.waitingRequested() && env.RelayTarget != n.localPeerID() {
+	if n.restrained() && env.RelayTarget != n.localPeerID() {
 		return
 	}
 	if env.RelaySession == "" || env.RelaySource == "" || env.RelayTarget == "" {
@@ -383,6 +392,9 @@ func (n *Node) relayOverloadCooldown() time.Duration {
 const lazyAnnounceDepthFactor = 2
 
 func (n *Node) gossipRecentMessages(channel string) {
+	if n.anon != nil {
+		return
+	}
 	depth := n.config.GossipSub.DLazy * lazyAnnounceDepthFactor
 	if depth <= 0 {
 		depth = n.config.GossipSub.DLazy

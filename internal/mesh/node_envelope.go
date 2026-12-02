@@ -174,7 +174,7 @@ func (n *Node) handleEnvelope(peer *peerConn, env gossip.Envelope) {
 			return
 		}
 		n.deliverLocal(env)
-		if n.waitingRequested() {
+		if n.restrained() {
 			return
 		}
 		if env.TraceID != "" {
@@ -193,7 +193,7 @@ func (n *Node) handleEnvelope(peer *peerConn, env gossip.Envelope) {
 			n.broadcastIDontWant(env.Channel, []string{env.MessageID}, peer.id)
 		}
 	case gossip.TypeStatDelta:
-		if n.waitingRequested() {
+		if n.restrained() {
 			return
 		}
 		n.handleStatDelta(peer, env)
@@ -352,7 +352,7 @@ func (n *Node) broadcastEnvelope(env gossip.Envelope, excludePeerID string) bool
 		return false
 	}
 	eligible := filterPeerIDs(targets, func(peerID string) bool {
-		return peerID != excludePeerID && n.canGossipWithPeer(peerID)
+		return peerID != excludePeerID && n.canGossipWithPeer(peerID) && n.anonymousTopicPeer(peerID)
 	})
 	n.emitForward(env, len(eligible), len(targets))
 	return n.sendToPeers(eligible, env)
@@ -364,7 +364,7 @@ func (n *Node) broadcastFloodPublish(env gossip.Envelope, excludePeerID string) 
 	targets := make([]string, 0, len(meshPeers)+len(nonMeshSubscribers))
 	seen := make(map[string]struct{}, len(meshPeers)+len(nonMeshSubscribers))
 	for _, peerID := range append(meshPeers, nonMeshSubscribers...) {
-		if peerID == excludePeerID || !n.canGossipWithPeer(peerID) {
+		if peerID == excludePeerID || !n.canGossipWithPeer(peerID) || !n.anonymousTopicPeer(peerID) {
 			continue
 		}
 		if _, ok := seen[peerID]; ok {

@@ -69,7 +69,7 @@ func (n *Node) attemptHolePunchPolicy(targetPeerID string, timeout time.Duration
 }
 
 func (n *Node) attemptHolePunchContext(ctx context.Context, targetPeerID string, timeout time.Duration, force bool) bool {
-	if ctx.Err() != nil || timeout <= 0 || n.waitingRequested() {
+	if ctx.Err() != nil || timeout <= 0 || n.restrained() {
 		return false
 	}
 	if !force && n.shouldPreferRelayForTarget(targetPeerID) {
@@ -96,7 +96,7 @@ func (n *Node) attemptHolePunchContext(ctx context.Context, targetPeerID string,
 		return false
 	}
 	sourceAddr := n.freshObservedUDPAddr(viaPeerID, minDuration(750*time.Millisecond, timeout/3))
-	if n.waitingRequested() {
+	if n.restrained() {
 		return false
 	}
 	coordAt := time.Now().Add(holePunchCoordGrace)
@@ -127,7 +127,7 @@ func (n *Node) attemptHolePunchContext(ctx context.Context, targetPeerID string,
 	punchStarted := time.Now()
 
 	triedAddr := targetInfo.addr
-	for ctx.Err() == nil && !n.waitingRequested() && time.Now().Before(deadline) {
+	for ctx.Err() == nil && !n.restrained() && time.Now().Before(deadline) {
 		if n.directPeerConnected(targetPeerID) {
 			n.countInbound("__punch_success__")
 			n.emitPunchResult(targetPeerID, n.knownPeerNATType(targetPeerID), true, time.Since(punchStarted))
@@ -170,7 +170,7 @@ func (n *Node) attemptHolePunchContext(ctx context.Context, targetPeerID string,
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	if ctx.Err() != nil || n.waitingRequested() {
+	if ctx.Err() != nil || n.restrained() {
 		return false
 	}
 	// A punch that ran out of time is the single most useful negative result in
@@ -353,6 +353,11 @@ func (n *Node) connectPeerUDPWithHint(ctx context.Context, targetPeerID, addr st
 	listener := n.udpListener.Load()
 	if listener == nil || addr == "" {
 		return errors.New("udp transport unavailable")
+	}
+	// A core stores the observed address of an inbound UDP session, so a
+	// hidden node attaches over TCP only.
+	if n.anon != nil {
+		return errAnonymousDial
 	}
 	remoteStatic := n.cachedRemoteStatic(targetPeerID, addr)
 	session, err := listener.DialPeerContext(ctx, addr, remoteStatic)

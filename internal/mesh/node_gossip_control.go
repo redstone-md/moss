@@ -72,7 +72,7 @@ const (
 )
 
 func (n *Node) sendRecentIHave(peer *peerConn, channel string) {
-	if peer == nil || !n.canGossipWithPeer(peer.id) {
+	if peer == nil || n.anon != nil || !n.canGossipWithPeer(peer.id) {
 		return
 	}
 	ids := n.cache.RecentIDs(channel, n.config.GossipSub.DLazy)
@@ -174,7 +174,9 @@ func (n *Node) handleIHave(peer *peerConn, env gossip.Envelope) {
 }
 
 func (n *Node) handleIWant(peer *peerConn, env gossip.Envelope) {
-	if peer == nil || !n.canGossipWithPeer(peer.id) {
+	// A hidden node is a sink: serving its cache would hand one guest
+	// another guest's messages.
+	if peer == nil || n.anon != nil || !n.canGossipWithPeer(peer.id) {
 		return
 	}
 	ids := env.MessageIDs
@@ -308,7 +310,7 @@ func (n *Node) suppressedIDsLocked(peerID string, ids []string, now time.Time) [
 }
 
 func (n *Node) broadcastIHave(channel string, ids []string, excludePeerID string) {
-	if channel == "" || len(ids) == 0 {
+	if channel == "" || len(ids) == 0 || n.anon != nil {
 		return
 	}
 	targets := n.selectLazyPeers(channel, excludePeerID, n.config.GossipSub.DLazy)

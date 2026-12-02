@@ -56,6 +56,9 @@ func (n *Node) topicDiscoveryPeersLocked(topic string) map[string]struct{} {
 }
 
 func (n *Node) topicAllowsPeerLocked(topic, peer string) bool {
+	if !n.anonymousTopicPeerLocked(peer) {
+		return false
+	}
 	peers := n.topicDiscoveryPeersLocked(topic)
 	if peers == nil || n.pubsub.HasPeerSubscription(peer, topic) {
 		return true
@@ -65,6 +68,9 @@ func (n *Node) topicAllowsPeerLocked(topic, peer string) bool {
 }
 
 func (n *Node) topicDiscoveryAutomatic(topic string) bool {
+	if n.anon != nil {
+		return false // hosts are found by host record, never by topic
+	}
 	n.mu.RLock()
 	defer n.mu.RUnlock()
 	return n.topicDiscoveryPeersLocked(topic) == nil

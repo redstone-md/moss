@@ -44,7 +44,7 @@ const (
 // overlayEnabled reports whether this node answers overlay queries. Only a
 // publicly reachable node can: a query to an undialable node never arrives.
 func (n *Node) overlayIsCore() bool {
-	if n.waitingRequested() {
+	if n.restrained() {
 		return false
 	}
 	profile, ok := n.natProfile.Load().(nat.Profile)
@@ -133,7 +133,7 @@ func (n *Node) overlaySeedFromKnownPeers() overlaySeedTally {
 
 // handleOverlayFindNode returns the contacts we know nearest the key.
 func (n *Node) handleOverlayFindNode(peer *peerConn, env gossip.Envelope) {
-	if n.waitingRequested() {
+	if n.restrained() {
 		return
 	}
 	key, ok := overlayKeyOf(env)
@@ -150,7 +150,7 @@ func (n *Node) handleOverlayFindNode(peer *peerConn, env gossip.Envelope) {
 // handleOverlayFindValue returns providers for the key, and the nearer contacts
 // so the asker can narrow if we hold nothing.
 func (n *Node) handleOverlayFindValue(peer *peerConn, env gossip.Envelope) {
-	if n.waitingRequested() {
+	if n.restrained() {
 		return
 	}
 	key, ok := overlayKeyOf(env)

@@ -18,6 +18,9 @@ func (n *Node) localPeerID() string {
 }
 
 func (n *Node) advertisedListenAddr() string {
+	if n.anon != nil {
+		return anonymousPlaceholderAddr
+	}
 	return n.advertisedListenAddrWithInterfaces(&interfaceSnapshot{})
 }
 

@@ -44,6 +44,9 @@ func transportBufferConfig(cfg TransportConfig) transport.BufferConfig {
 // room) so the gate stays a property of the substrate, matching the shared
 // discovery model the handshake is part of.
 func (n *Node) transportHandshakePSK() []byte {
+	if n.anon != nil {
+		return n.anon.transportPSK
+	}
 	if !n.config.Security.PSKHandshake {
 		return nil
 	}
@@ -185,6 +188,9 @@ func (n *Node) Start() int32 {
 		BindIfIndex: n.bindIfIndex,
 		ObfsPadMax:  n.config.obfsPadMax(),
 		ObfsPadData: !n.config.Transport.HighThroughput,
+		// A hidden node accepts nobody: a Noise responder reveals its key
+		// to any dialer before it could refuse.
+		LoopbackOnly: n.anon != nil,
 	}
 	var listenErr error
 	if masqEnabled {
