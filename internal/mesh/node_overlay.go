@@ -415,6 +415,8 @@ func (n *Node) overlayPublish(ctx context.Context, key overlay.NodeID, payload [
 type reachabilityHint struct {
 	Attachments []string `json:"att"`
 	NATType     string   `json:"nat,omitempty"`
+	// Host signs the record of an anonymous room's host (node_anonymous_records.go).
+	Host *hostSignature `json:"host,omitempty"`
 }
 
 // localReachabilityHint lists the publicly reachable peers we hold a session
@@ -493,32 +495,28 @@ func (n *Node) overlayPublishLoop(ctx context.Context) {
 // accepted them. The count is the layer's only honest health signal: a lookup
 // cannot tell "nobody is on this channel" from "nothing was ever stored".
 func (n *Node) republishOverlayRecords(ctx context.Context, seed overlaySeedTally) int {
-	self, ok := n.localOverlayID()
-	if !ok {
-		return 0
+	if n.anon != nil {
+		return n.storeAtCarriers(n.ownOverlayRecords(reachabilityHint{Attachments: n.carrierAttachments()}))
 	}
-	hint := encodeHint(n.localReachabilityHint())
 	started := time.Now()
 	pubCtx, cancel := withTimeout(ctx, 20*time.Second)
 	defer cancel()
-	// Where we can be reached, keyed by our own id.
-	stored := n.overlayPublish(pubCtx, self, hint)
-	// Presence on each topic we subscribe to. These are already the opaque room
-	// topics (Subscribe converts the bare channel before it reaches pubsub), so
-	// two nodes in the same room derive the same key while a core node holding
-	// the record still cannot tell which room or game it belongs to.
-	topics := n.pubsub.SnapshotLocal()
-	topicKeys := make([]string, 0, len(topics))
-	for _, topic := range topics {
-		if !n.topicDiscoveryAutomatic(topic) {
-			continue
+	// Where we can be reached, keyed by our own id, then presence on each
+	// topic we subscribe to. Topics are already the opaque room topics
+	// (Subscribe converts the bare channel before it reaches pubsub), so two
+	// nodes in the same room derive the same key while a core node holding the
+	// record still cannot tell which room or game it belongs to.
+	records := n.ownOverlayRecords(n.localReachabilityHint())
+	stored := 0
+	topicKeys := make([]string, 0, len(records))
+	for i, record := range records {
+		if i > 0 {
+			if pubCtx.Err() != nil {
+				break
+			}
+			topicKeys = append(topicKeys, record.key.String()[:16])
 		}
-		if pubCtx.Err() != nil {
-			break
-		}
-		key := overlay.ChannelKey(topic)
-		topicKeys = append(topicKeys, key.String()[:16])
-		stored += n.overlayPublish(pubCtx, key, hint)
+		stored += n.overlayPublish(pubCtx, record.key, record.payload)
 	}
 	n.reportOverlayPublish(stored, len(topicKeys), topicKeys, started, seed)
 	return stored

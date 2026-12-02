@@ -35,8 +35,13 @@ const anonymousMaxCarriers = 2
 var errAnonymousDial = errors.New("mesh: anonymous node dials only its seeds and verified host attachments")
 
 // anonymousSeed is a core a hidden node may attach to. id is empty when the
-// parent knows the address but not yet the identity behind it.
-type anonymousSeed struct{ id, addr string }
+// parent knows the address but not yet the identity behind it. configured
+// marks an operator's static peer: anyone can announce itself as a core and
+// grind an id near a room's lookup key, but not get into the configuration.
+type anonymousSeed struct {
+	id, addr   string
+	configured bool
+}
 
 // anonymousPosture marks a node as a hidden participant of one anonymous room.
 // It is fixed at construction; the guest's verified-host state has its own

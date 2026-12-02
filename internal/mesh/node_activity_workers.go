@@ -33,6 +33,9 @@ func (n *Node) startActiveWorkersLocked() {
 	}
 	start(n.bootstrapLoop)
 	start(n.overlayPublishLoop)
+	if n.anon != nil {
+		start(n.anonymousLoop)
+	}
 	if n.statAgg != nil {
 		start(n.statLoop)
 	}

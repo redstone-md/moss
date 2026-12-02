@@ -362,6 +362,11 @@ func (n *Node) enqueueEvent(eventType int32, detail any) {
 }
 
 func (n *Node) connectKnownPeers() {
+	// A hidden node never dials, or relays to, peers it learned from others:
+	// its carrier loop picks every session it opens.
+	if n.anon != nil {
+		return
+	}
 	candidates := n.discoveredPeerTargets()
 	for _, candidate := range candidates {
 		go n.dialKnownPeer(candidate.peerID, candidate.addr)
