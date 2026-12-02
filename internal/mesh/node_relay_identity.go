@@ -36,10 +36,12 @@ func (n *Node) rememberPeerSelfAnnouncement(peer *peerConn, env gossip.Envelope)
 // avoid an outbound queue letting control overtake the key claim. Lost or
 // reordered UDP claims still fail closed at relayed-peer admission.
 //
-// The recipient asked for (or accepted) this relay, so the claim is gated by
-// the gossip floor, not the non-negative peer-exchange baseline. Sessions
-// sharing one public IP score -5 per extra session; a baseline gate made the
-// relay forward a request and then tear it down for every household.
+// The recipient asked for (or accepted) this relay, so the claim goes to any
+// session that is not graylisted. Sessions behind one public IP (a household,
+// or one device running anonymous rooms) lose 5 points per extra session; a
+// gossip-floor gate made the relay forward the request and then tear it down.
+// Colocation alone reaches the graylist only past 2000 sessions from one IP,
+// beyond MaxPeers. RelayMaxSessions bounds the load instead.
 func (n *Node) introduceRelayEndpoint(recipient *peerConn, endpointID string) bool {
 	n.mu.RLock()
 	endpoint := n.peers[endpointID]
@@ -52,7 +54,7 @@ func (n *Node) introduceRelayEndpoint(recipient *peerConn, endpointID string) bo
 		// Legacy/forwarded sessions may already know each other's keys.
 		return true
 	}
-	if recipient == nil || !n.canGossipWithPeer(recipient.id) {
+	if recipient == nil || n.isPeerGraylisted(recipient.id) {
 		return false
 	}
 	return n.sendEnvelope(recipient, *claim)
