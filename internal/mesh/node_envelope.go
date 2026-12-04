@@ -209,6 +209,10 @@ func (n *Node) handleEnvelope(peer *peerConn, env gossip.Envelope) {
 		n.handleOnionReply(peer, env)
 	case gossip.TypeOnionAdvert:
 		n.handleOnionAdvert(peer, env)
+	case gossip.TypeOnionMailbox:
+		n.handleOnionMailbox(peer, env)
+	case gossip.TypeOnionMailboxAck:
+		n.handleOnionMailboxAck(env)
 	}
 }
 

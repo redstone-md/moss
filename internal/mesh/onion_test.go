@@ -185,7 +185,7 @@ func TestOnionTargetDropsAPacketWithAForgedSender(t *testing.T) {
 	route := sender.onion.routes[onionID(target)]
 	sender.onion.mu.Unlock()
 
-	forged := sender.onionExit(onionKindData, onionID(target), []byte("from someone else"))
+	forged := sender.onionExit(route, onionKindData, []byte("from someone else"))
 	impersonated := hops[0].PublicKey()
 	copy(forged[1:onionSenderEnd], impersonated[:])
 	if err := sender.sendOnionPacket(route, forged, nil); err != nil {

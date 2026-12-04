@@ -147,7 +147,7 @@ func NewNodeWithIdentity(meshID string, psk []byte, cfg Config, identity *mcrypt
 	if err != nil {
 		return nil, err
 	}
-	node.onion.setLocalAdvert(node.signOnionAdvert(cfg.OnionRelay.Enabled))
+	node.onion.setLocalAdvert(node.signOnionAdvert(cfg.OnionRelay))
 	node.natProfile.Store(nat.Profile{Type: nat.TypeUnknown})
 	// The bus exists whether or not the debug plane is enabled: Emit is a single
 	// atomic load while nothing is attached, so call sites need no nil check and

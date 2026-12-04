@@ -82,3 +82,48 @@ func (n *Node) SetOnionRelay(relay OnionRelayConfig) {
 func (n *Node) OnionRelay() OnionRelayConfig {
 	return n.inner.OnionRelay()
 }
+
+// OnionRendezvousOptions chooses the relay a rendezvous waits at: never the
+// relay of the other end's address in Avoid, nor with DistinctOperators any
+// relay of its operator.
+type OnionRendezvousOptions = mesh.OnionRendezvousOptions
+
+// OnionRelayInfo names one relay of an open route and its declared operator.
+type OnionRelayInfo = mesh.OnionRelayInfo
+
+// ErrOnionAddressInvalid means a rendezvous address does not parse.
+var ErrOnionAddressInvalid = mesh.ErrOnionAddressInvalid
+
+// MaxOnionRendezvousPayload is the largest SendOnion payload to a
+// rendezvous over relays relays.
+func MaxOnionRendezvousPayload(relays int) int {
+	return mesh.MaxOnionRendezvousPayload(relays)
+}
+
+// OpenOnionRendezvous registers a fresh mailbox, under an id and an onion
+// key used nowhere else, at a consenting relay this node keeps a session
+// with, and returns the address the other end of a call opens a route to.
+// Neither the address nor the packets sent to it name this node.
+func (n *Node) OpenOnionRendezvous(opts OnionRendezvousOptions, timeout time.Duration) (string, error) {
+	return n.inner.OpenOnionRendezvous(opts, timeout)
+}
+
+// CloseOnionRendezvous forgets the rendezvous at address.
+func (n *Node) CloseOnionRendezvous(address string) {
+	n.inner.CloseOnionRendezvous(address)
+}
+
+// OpenOnionRendezvousRoute builds and confirms a route from this node's
+// rendezvous at local to the other end's at remote: through local's relay,
+// an optional middle relay, and remote's relay. The route is kept under
+// remote's mailbox id, the first field of its address, which is also the
+// sender id the other end's packets arrive under.
+func (n *Node) OpenOnionRendezvousRoute(local, remote string, opts OnionRouteOptions, timeout time.Duration) error {
+	return n.inner.OpenOnionRendezvousRoute(local, remote, opts, timeout)
+}
+
+// OnionRouteRelays returns the relays of the open route to peerID in order,
+// each with the operator its advert declares.
+func (n *Node) OnionRouteRelays(peerID string) ([]OnionRelayInfo, bool) {
+	return n.inner.OnionRouteRelays(peerID)
+}

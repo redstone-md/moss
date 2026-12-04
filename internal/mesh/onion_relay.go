@@ -41,6 +41,9 @@ func (n *Node) handleOnionPacket(peer *peerConn, env gossip.Envelope) {
 	if peer == nil || env.RequestID == "" || len(env.Payload) != onionWireSize {
 		return
 	}
+	if n.peelForMailbox(peer, env) {
+		return
+	}
 	peeled, err := n.onion.key.Peel(env.Payload)
 	if err != nil {
 		n.countInbound("__onion_unpeelable__")
@@ -48,15 +51,35 @@ func (n *Node) handleOnionPacket(peer *peerConn, env gossip.Envelope) {
 	}
 	if peeled.Exit() {
 		n.tapOnion(peer.id, "", env, peeled)
-		n.deliverOnionExit(peer, env.RequestID, peeled)
+		n.deliverOnionExit(peer, env.RequestID, n.localPeerID(), peeled)
 		return
 	}
-	if len(peeled.Payload) != 32 {
-		return
+	switch {
+	case len(peeled.Payload) == 32:
+		next := hex.EncodeToString(peeled.Payload)
+		n.tapOnion(peer.id, next, env, peeled)
+		n.forwardOnion(peer, env.RequestID, next, peeled)
+	case len(peeled.Payload) == 33 && peeled.Payload[0] == onionMailboxHop:
+		n.forwardToMailbox(peer, env, hex.EncodeToString(peeled.Payload[1:]), peeled)
 	}
-	next := hex.EncodeToString(peeled.Payload)
-	n.tapOnion(peer.id, next, env, peeled)
-	n.forwardOnion(peer, env.RequestID, next, peeled)
+}
+
+// peelForMailbox opens a packet sealed for one of this node's rendezvous,
+// which only arrives from the relay it waits at, and delivers it. It reports
+// whether one did.
+func (n *Node) peelForMailbox(peer *peerConn, env gossip.Envelope) bool {
+	for _, rendezvous := range n.onion.rendezvousVia(peer.id) {
+		peeled, err := rendezvous.key.Peel(env.Payload)
+		if err != nil {
+			continue
+		}
+		if peeled.Exit() {
+			n.tapOnion(peer.id, "", env, peeled)
+			n.deliverOnionExit(peer, env.RequestID, rendezvous.address.mailbox, peeled)
+		}
+		return true
+	}
+	return false
 }
 
 func (n *Node) tapOnion(prev, next string, env gossip.Envelope, peeled onion.Peeled) {
@@ -68,15 +91,16 @@ func (n *Node) tapOnion(prev, next string, env gossip.Envelope, peeled onion.Pee
 }
 
 // deliverOnionExit hands the payload to the packet callback under the
-// sender id sealed inside it, and confirms a probe. A payload whose
-// signature does not prove that id is dropped and counted.
-func (n *Node) deliverOnionExit(peer *peerConn, leg string, peeled onion.Peeled) {
+// sender id sealed inside it, and confirms a probe. target is who the
+// packet was for: this node, or one of its mailboxes. A payload whose
+// signature does not prove the sender id is dropped and counted.
+func (n *Node) deliverOnionExit(peer *peerConn, leg, target string, peeled onion.Peeled) {
 	exit := peeled.Payload
 	if len(exit) < onionExitHeader {
 		return
 	}
 	kind, sender, data := exit[0], exit[1:onionSenderEnd], exit[onionExitHeader:]
-	signed := onionExitSigned(decodePeerID(n.localPeerID()), kind, data)
+	signed := onionExitSigned(decodePeerID(target), kind, data)
 	if !mcrypto.Verify(sender, signed, exit[onionSenderEnd:onionExitHeader]) {
 		n.countInbound("__onion_sender_unproven__")
 		return
@@ -94,18 +118,48 @@ func (n *Node) deliverOnionExit(peer *peerConn, leg string, peeled onion.Peeled)
 	}
 }
 
-// forwardOnion passes a peeled packet on, if the owner consented and the
-// budget allows, and remembers the way back for the reply.
-func (n *Node) forwardOnion(prev *peerConn, prevLeg, next string, peeled onion.Peeled) {
+// admitOnionForward checks the owner's consent and budget for passing a
+// peeled packet on, answering the previous hop when they refuse.
+func (n *Node) admitOnionForward(prev *peerConn, prevLeg string, peeled onion.Peeled) bool {
 	consented, withinLimit := n.onion.admitForward(len(peeled.Next))
 	switch {
 	case !consented:
 		n.replyOnion(prev, prevLeg, peeled.Return, onionReplyRefused)
-		return
 	case !withinLimit:
 		n.replyOnion(prev, prevLeg, peeled.Return, onionReplyOverLimit)
+	default:
+		return true
+	}
+	return false
+}
+
+// forwardToMailbox passes a peeled packet down the session that registered
+// mailbox. A mailbox is never dialled: without that session the packet is
+// unreachable.
+func (n *Node) forwardToMailbox(prev *peerConn, env gossip.Envelope, mailbox string, peeled onion.Peeled) {
+	if !n.admitOnionForward(prev, env.RequestID, peeled) {
 		return
-	case next == n.localPeerID():
+	}
+	owner := n.mailboxOwner(mailbox)
+	if owner == nil {
+		n.replyOnion(prev, env.RequestID, peeled.Return, onionReplyUnreachable)
+		return
+	}
+	n.tapOnion(prev.id, owner.id, env, peeled)
+	leg := newLegID()
+	n.onion.forwarded.put(leg, &onionForward{prev: prev.id, prevLeg: env.RequestID, next: owner.id, ret: peeled.Return})
+	if !n.sendOrEnqueue(owner, gossip.Envelope{Type: gossip.TypeOnion, RequestID: leg, Payload: peeled.Next}) {
+		n.replyOnion(prev, env.RequestID, peeled.Return, onionReplyUnreachable)
+	}
+}
+
+// forwardOnion passes a peeled packet on, if the owner consented and the
+// budget allows, and remembers the way back for the reply.
+func (n *Node) forwardOnion(prev *peerConn, prevLeg, next string, peeled onion.Peeled) {
+	if !n.admitOnionForward(prev, prevLeg, peeled) {
+		return
+	}
+	if next == n.localPeerID() {
 		n.replyOnion(prev, prevLeg, peeled.Return, onionReplyUnreachable)
 		return
 	}

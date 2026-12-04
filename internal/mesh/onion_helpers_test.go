@@ -24,6 +24,7 @@ func newOnionNet(t *testing.T) *onionNet {
 
 type onionNodeSpec struct {
 	relay    bool
+	operator string
 	limitKiB int
 	maxPeers int
 	links    []*Node
@@ -33,7 +34,7 @@ func (o *onionNet) start(spec onionNodeSpec) *Node {
 	o.t.Helper()
 	cfg := isolatedTestConfig(o.network)
 	cfg.GossipSub.HeartbeatMS = 50
-	cfg.OnionRelay = OnionRelayConfig{Enabled: spec.relay, MaxBandwidthKBPS: spec.limitKiB}
+	cfg.OnionRelay = OnionRelayConfig{Enabled: spec.relay, MaxBandwidthKBPS: spec.limitKiB, Operator: spec.operator}
 	if spec.maxPeers > 0 {
 		cfg.MaxPeers = spec.maxPeers
 	}

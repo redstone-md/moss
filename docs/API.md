@@ -420,8 +420,10 @@ reason.
 
 Relays are nodes whose owner opted in (`onion_relay.enabled`, off by
 default, or `Moss_SetOnionRelay`). Every node floods an onion advert: its
-public onion key and that consent, signed by its identity key and stamped
-with when it was issued, without any address. A sender builds routes from
+public onion key, that consent and its declared operator
+(`onion_relay.operator`, empty for a node that is its own operator), signed
+by its identity key and stamped with when it was issued, without any
+address. A sender builds routes from
 the adverts it has learned, and a newer advert replaces an older one. Sending
 and receiving need no consent. A relay without consent answers a packet with
 a refusal instead of forwarding it, and a relay forwards at most
@@ -443,6 +445,9 @@ replaces any previous route to the peer.
 - `hops` is the relay count, `0` for the default of 2, at most 3. Relays are
   drawn at random from consenting relays, the first one from relays this
   node is already connected to when there is one.
+- A route to a node id shows the sender that id, which any node can dial.
+  Two ends that must stay hidden from each other meet at rendezvous instead
+  (below).
 - `relays`, when not `NULL` or empty, names the relays instead, as
   comma-separated hex ids in route order (2 or 3, distinct, neither end).
   Each needs a known onion key. The relay itself enforces consent, so naming
@@ -489,7 +494,64 @@ char*   Moss_OnionRoute(MossHandle handle, const char* peer_id);
 `Moss_CloseOnionRoute` forgets the route. `Moss_OnionRoute` returns the
 relays of the open route as comma-separated hex ids in route order, `""`
 when none is open, or `NULL` for an unknown handle; free it with
-`Moss_Free`. It is what a host shows when it says whose nodes carry a call.
+`Moss_Free`.
+
+```c
+char* Moss_OnionRouteRelays(MossHandle handle, const char* peer_id);
+```
+
+Returns the same relays as a JSON array of `{"id","operator"}`, `[]` when
+none is open. It is what a host shows when it says whose nodes carry a
+call.
+
+### Rendezvous
+
+A route to a node id hides the sender, not the target. When neither end may
+learn where the other runs (a call between people who do not trust each
+other), each end opens a rendezvous, the way a Tor onion service waits at an
+introduction point:
+
+1. Each end registers a mailbox at a consenting relay it keeps a session
+   with. The mailbox has a fresh Ed25519 id and a fresh onion key, used for
+   nothing else, so no peer table, overlay record or onion advert names
+   them. The relay is the one its last rendezvous used, while it still
+   qualifies.
+2. The ends swap the addresses over a channel of their own.
+3. Each end opens a route from its rendezvous to the other's: through its
+   own relay, an optional middle relay, and the other end's relay, whose
+   layer names the mailbox. That relay passes the packet down the session
+   that registered the mailbox and never dials anyone for it.
+
+Each end's relay sees that end and the next relay, never the other end. The
+packets an end receives arrive under the other end's mailbox id, signed by
+its mailbox key.
+
+```c
+char*   Moss_OpenOnionRendezvous(MossHandle handle, const char* avoid,
+                                 int32_t distinct_operators, int32_t timeout_ms);
+int32_t Moss_CloseOnionRendezvous(MossHandle handle, const char* address);
+int32_t Moss_OpenOnionRendezvousRoute(MossHandle handle, const char* local,
+                                      const char* remote, int32_t hops,
+                                      int32_t distinct_operators,
+                                      int32_t timeout_ms);
+```
+
+`Moss_OpenOnionRendezvous` returns the address to hand over,
+`<mailbox>.<relay>.<key>` in hex, or `NULL` with `Moss_LastError` set; free
+it with `Moss_Free`. `avoid` is the other end's address when it already has
+one: its relay is never chosen, so no relay holds both ends' sessions, and
+with `distinct_operators` set neither is a relay of the same operator.
+
+`Moss_OpenOnionRendezvousRoute` builds and confirms the route from `local`
+(an address this node opened) to `remote` over `hops` relays in all (`0` for
+2, at most 3), all of distinct operators when `distinct_operators` is `1`.
+It refuses (`MOSS_ERR_ONION_NO_ROUTE`) when both ends wait at one relay.
+The route is then known by `remote`'s mailbox id, the first field of its
+address: `Moss_SendOnion`, `Moss_OnionRoute`, `Moss_OnionRouteRelays`,
+`Moss_CloseOnionRoute` and event 13 use it, and `remote`'s packets arrive
+under it. The payload limit is one byte below a route to a node id.
+`Moss_CloseOnionRendezvous` forgets a mailbox; its relay drops the entry
+with the session.
 
 ### `Moss_SetOnionRelay`
 
@@ -502,11 +564,15 @@ Applies the owner's relay consent (`0` or `1`) and budget in KiB/s (`0`
 keeps the default) at runtime, and re-announces the node so senders learn
 it. Returns `MOSS_ERR_CONFIG_INVALID` for other values.
 
-The Go API is `OpenOnionRoute(peerID, OnionRouteOptions{Hops, Relays},
-timeout)`, `SendOnion`, `CloseOnionRoute`, `OnionRoute`, `SetOnionRelay`,
+The relay keeps the operator it was configured with.
+
+The Go API is `OpenOnionRoute(peerID, OnionRouteOptions{Hops, Relays,
+DistinctOperators}, timeout)`, `OpenOnionRendezvous`,
+`OpenOnionRendezvousRoute`, `CloseOnionRendezvous`, `SendOnion`,
+`CloseOnionRoute`, `OnionRoute`, `OnionRouteRelays`, `SetOnionRelay`,
 `OnionRelay` and `Config.OnionRelay`; failures are `*OnionHopError` (with
 `Hop`, `Relays` and `Reason`), `ErrOnionNoRoute`, `ErrOnionTimeout`,
-`ErrOnionNotOpen` and `ErrOnionPayloadTooLarge`. Older libraries lack these
+`ErrOnionNotOpen`, `ErrOnionPayloadTooLarge` and `ErrOnionAddressInvalid`. Older libraries lack these
 symbols.
 
 ## Streams

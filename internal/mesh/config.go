@@ -130,9 +130,15 @@ type Config struct {
 // OnionRelayConfig is a node's onion-relay consent and its budget for it.
 // MaxBandwidthKBPS caps the onion packets the node forwards for everyone,
 // in KiB per second with up to one second of burst; zero means the default.
+//
+// Operator names who runs the relay, so a route can avoid two relays of one
+// operator. It is self-declared, like Tor's relay family: it keeps honest
+// operators apart and proves nothing about a dishonest one. Empty means the
+// node is an operator of its own.
 type OnionRelayConfig struct {
-	Enabled          bool `json:"enabled"`
-	MaxBandwidthKBPS int  `json:"max_bandwidth_kbps"`
+	Enabled          bool   `json:"enabled"`
+	MaxBandwidthKBPS int    `json:"max_bandwidth_kbps"`
+	Operator         string `json:"operator,omitempty"`
 }
 
 // defaultOnionRelayKBPS is the forwarding budget of a relay whose owner

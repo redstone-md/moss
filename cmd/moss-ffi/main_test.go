@@ -105,6 +105,10 @@ func TestBuildSharedLibrary(t *testing.T) {
 		"Moss_SendOnion",
 		"Moss_CloseOnionRoute",
 		"Moss_OnionRoute",
+		"Moss_OpenOnionRendezvous",
+		"Moss_CloseOnionRendezvous",
+		"Moss_OpenOnionRendezvousRoute",
+		"Moss_OnionRouteRelays",
 	} {
 		if !strings.Contains(string(headerBytes), symbol) {
 			t.Fatalf("generated header is missing %s", symbol)

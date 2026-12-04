@@ -19,50 +19,67 @@ const onionDirectoryLimit = 4096
 const onionAdvertSnapshotCap = 24
 
 // onionAdvert is a peer's signed statement of its onion role: the key senders
-// seal its layer for, whether its owner consents to relay, and when it said
-// so. It travels as its own gossip.TypeOnionAdvert envelope, apart from peer
-// announcements, and carries no address.
+// seal its layer for, whether its owner consents to relay, who operates it,
+// and when it said so. It travels as its own gossip.TypeOnionAdvert envelope,
+// apart from peer announcements, and carries no address.
 type onionAdvert struct {
 	peerID    string
 	key       []byte
 	relay     bool
+	operator  string
 	issued    uint64
 	signature []byte
 }
 
-func onionAdvertPayload(peerID string, key []byte, relay bool, issued uint64) []byte {
+// onionOperatorLimit bounds the operator name an advert may carry.
+const onionOperatorLimit = 64
+
+func onionAdvertPayload(peerID string, key []byte, relay bool, operator string, issued uint64) []byte {
 	payload := make([]byte, 0, 128)
-	payload = append(payload, "moss-onion-advert\x00"...)
+	payload = append(payload, "moss-onion-advert/v2\x00"...)
 	payload = append(payload, peerID...)
 	payload = append(payload, 0)
 	payload = append(payload, key...)
 	payload = append(payload, 0)
 	payload = strconv.AppendBool(payload, relay)
+	payload = append(payload, 0)
+	payload = append(payload, operator...)
+	payload = append(payload, 0)
 	return binary.BigEndian.AppendUint64(payload, issued)
+}
+
+// operatorOf names who runs the advertised node: its declared operator, or
+// the node itself when it declares none.
+func (a onionAdvert) operatorOf() string {
+	if a.operator == "" {
+		return "node:" + a.peerID
+	}
+	return a.operator
 }
 
 func (a onionAdvert) envelope() gossip.Envelope {
 	return gossip.Envelope{
-		Type:                 gossip.TypeOnionAdvert,
-		AdvertisedPeerID:     a.peerID,
-		AdvertisedOnionKey:   a.key,
-		AdvertisedOnionRelay: a.relay,
-		Sequence:             a.issued,
-		Signature:            a.signature,
+		Type:                    gossip.TypeOnionAdvert,
+		AdvertisedPeerID:        a.peerID,
+		AdvertisedOnionKey:      a.key,
+		AdvertisedOnionRelay:    a.relay,
+		AdvertisedOnionOperator: a.operator,
+		Sequence:                a.issued,
+		Signature:               a.signature,
 	}
 }
 
 // onionAdvertFromEnvelope returns the advert env carries when its signature
 // by the advertised peer checks out.
 func onionAdvertFromEnvelope(env gossip.Envelope) (onionAdvert, bool) {
-	if !onion.ValidPublic(env.AdvertisedOnionKey) {
+	if !onion.ValidPublic(env.AdvertisedOnionKey) || len(env.AdvertisedOnionOperator) > onionOperatorLimit {
 		return onionAdvert{}, false
 	}
 	publicKey, err := hex.DecodeString(env.AdvertisedPeerID)
 	if err != nil {
 		return onionAdvert{}, false
 	}
-	payload := onionAdvertPayload(env.AdvertisedPeerID, env.AdvertisedOnionKey, env.AdvertisedOnionRelay, env.Sequence)
+	payload := onionAdvertPayload(env.AdvertisedPeerID, env.AdvertisedOnionKey, env.AdvertisedOnionRelay, env.AdvertisedOnionOperator, env.Sequence)
 	if !mcrypto.Verify(publicKey, payload, env.Signature) {
 		return onionAdvert{}, false
 	}
@@ -70,6 +87,7 @@ func onionAdvertFromEnvelope(env gossip.Envelope) (onionAdvert, bool) {
 		peerID:    env.AdvertisedPeerID,
 		key:       append([]byte(nil), env.AdvertisedOnionKey...),
 		relay:     env.AdvertisedOnionRelay,
+		operator:  env.AdvertisedOnionOperator,
 		issued:    env.Sequence,
 		signature: append([]byte(nil), env.Signature...),
 	}, true
@@ -129,15 +147,17 @@ func (d *onionDirectory) newest(limit int) []onionAdvert {
 	return adverts
 }
 
-// signOnionAdvert states this node's current key and consent, issued now.
-func (n *Node) signOnionAdvert(relay bool) onionAdvert {
+// signOnionAdvert states this node's current key, consent and operator,
+// issued now.
+func (n *Node) signOnionAdvert(relay OnionRelayConfig) onionAdvert {
 	advert := onionAdvert{
-		peerID: n.localPeerID(),
-		key:    n.onion.key.Public(),
-		relay:  relay,
-		issued: uint64(time.Now().UnixNano()),
+		peerID:   n.localPeerID(),
+		key:      n.onion.key.Public(),
+		relay:    relay.Enabled,
+		operator: relay.Operator,
+		issued:   uint64(time.Now().UnixNano()),
 	}
-	advert.signature = n.identity.Sign(onionAdvertPayload(advert.peerID, advert.key, advert.relay, advert.issued))
+	advert.signature = n.identity.Sign(onionAdvertPayload(advert.peerID, advert.key, advert.relay, advert.operator, advert.issued))
 	return advert
 }
 
@@ -176,7 +196,7 @@ func (n *Node) sendOnionAdverts(peer *peerConn) {
 // announceOnionAdvert re-signs this node's advert after a consent change and
 // tells every peer.
 func (n *Node) announceOnionAdvert() {
-	advert := n.signOnionAdvert(n.onion.relayConfig().Enabled)
+	advert := n.signOnionAdvert(n.onion.relayConfig())
 	n.onion.setLocalAdvert(advert)
 	n.broadcastToAll(advert.envelope(), "")
 }
