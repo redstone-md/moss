@@ -224,6 +224,7 @@ func (n *Node) peerAnnouncementEnvelope(info knownPeer) gossip.Envelope {
 		AdvertisedRelayCapable: info.relayCapable,
 		AdvertisedNoiseStatic:  append([]byte(nil), info.noiseStatic...),
 	}
+	info.onion.applyTo(&env)
 	if info.id == n.localPeerID() {
 		return n.signPeerAnnouncementEnvelope(env)
 	}
@@ -246,6 +247,7 @@ func (n *Node) localKnownPeer() knownPeer {
 		relayCapable:    n.supernodeReady(profile),
 		lastSeen:        time.Now(),
 		noiseStatic:     n.identity.NoiseStaticPublic(),
+		onion:           n.localOnionAdvert(),
 	}
 }
 
@@ -492,7 +494,8 @@ func (n *Node) handleKnownPeerEnvelope(peer *peerConn, env gossip.Envelope, forw
 		predictionObservations = appendObservation(predictionObservations, liveSessionAddr)
 	}
 	noiseStatic := knownPeerNoiseStaticFromEnvelope(current, env, verifiedEnvelope || validSignedAnnouncement)
-	if !ok || current.addr != addr || !current.direct || current.verified != verified || current.thirdPartyDialable != thirdPartyDialable || current.natType != natType || current.natTrusted != natTrusted || current.publicReachable != publicReachable || current.relayCapable != relayCapable || !equalBytes(current.noiseStatic, noiseStatic) || !equalBytes(current.signature, signature) {
+	onionInfo := onionAdvertFromEnvelope(current.onion, env, n.verifyAnnouncementSignature)
+	if !ok || !current.onion.equal(onionInfo) || current.addr != addr || !current.direct || current.verified != verified || current.thirdPartyDialable != thirdPartyDialable || current.natType != natType || current.natTrusted != natTrusted || current.publicReachable != publicReachable || current.relayCapable != relayCapable || !equalBytes(current.noiseStatic, noiseStatic) || !equalBytes(current.signature, signature) {
 		direct := false
 		if ok && current.direct {
 			direct = true
@@ -518,6 +521,7 @@ func (n *Node) handleKnownPeerEnvelope(peer *peerConn, env gossip.Envelope, forw
 			noiseStatic:            noiseStatic,
 			signature:              signature,
 			thirdPartyDialable:     thirdPartyDialable,
+			onion:                  onionInfo,
 		}
 		n.knownPeers[env.AdvertisedPeerID] = learned
 		n.wakeExplicitTargetLocked(env.AdvertisedPeerID)
@@ -547,6 +551,7 @@ func (n *Node) handleKnownPeerEnvelope(peer *peerConn, env gossip.Envelope, forw
 		current.publicReachable != publicReachable ||
 		current.relayCapable != relayCapable ||
 		!equalBytes(current.noiseStatic, noiseStatic) ||
+		!current.onion.equal(onionInfo) ||
 		!sameHostIP(current.addr, addr)
 	if changed && meaningfulChange && n.shouldForwardAnnounce(env.AdvertisedPeerID) {
 		advertisedSignature := append([]byte(nil), env.AdvertisedSignature...)
@@ -572,7 +577,7 @@ func (n *Node) handleKnownPeerEnvelope(peer *peerConn, env gossip.Envelope, forw
 		if peer != nil {
 			excludePeerID = peer.id
 		}
-		n.forwardPeerAnnouncement(gossip.Envelope{
+		forward := gossip.Envelope{
 			Type:                   forwardType,
 			AdvertisedPeerID:       env.AdvertisedPeerID,
 			AdvertisedAddr:         env.AdvertisedAddr,
@@ -581,7 +586,9 @@ func (n *Node) handleKnownPeerEnvelope(peer *peerConn, env gossip.Envelope, forw
 			AdvertisedRelayCapable: relayCapable,
 			AdvertisedNoiseStatic:  noiseStatic,
 			AdvertisedSignature:    advertisedSignature,
-		}, excludePeerID)
+		}
+		onionInfo.applyTo(&forward)
+		n.forwardPeerAnnouncement(forward, excludePeerID)
 	}
 }
 

@@ -1,0 +1,210 @@
+package mesh
+
+import (
+	"encoding/hex"
+	"encoding/json"
+	"time"
+
+	"github.com/redstone-md/moss/internal/gossip"
+	"github.com/redstone-md/moss/internal/onion"
+)
+
+// Reply codes, sealed by the hop that originates a reply.
+const (
+	onionReplyDelivered byte = iota
+	onionReplyUnreachable
+	onionReplyRefused
+	onionReplyOverLimit
+)
+
+// onionDialTimeout bounds a relay's dial to a next hop it has no session with.
+const onionDialTimeout = 3 * time.Second
+
+// SetOnionRelay applies the owner's relay consent and budget at runtime
+// and re-announces the node, so senders learn the change.
+func (n *Node) SetOnionRelay(relay OnionRelayConfig) {
+	n.onion.setRelay(relay)
+	n.mu.RLock()
+	started := n.started
+	n.mu.RUnlock()
+	if started {
+		n.broadcastPeerAnnouncement(n.localKnownPeer(), "")
+	}
+}
+
+// OnionRelay returns the owner's current relay consent and budget.
+func (n *Node) OnionRelay() OnionRelayConfig {
+	return n.onion.relayConfig()
+}
+
+// handleOnionPacket peels this node's layer off an inbound packet and either
+// delivers it (this node is the target) or forwards it to the next hop. A
+// packet this node cannot peel is dropped without a reply or a penalty: the
+// previous hop only passed it on and cannot have checked it.
+func (n *Node) handleOnionPacket(peer *peerConn, env gossip.Envelope) {
+	if peer == nil || env.RequestID == "" || len(env.Payload) != onionWireSize {
+		return
+	}
+	peeled, err := n.onion.key.Peel(env.Payload)
+	if err != nil {
+		n.countInbound("__onion_unpeelable__")
+		return
+	}
+	if peeled.Exit() {
+		n.tapOnion(peer.id, "", env, peeled)
+		n.deliverOnionExit(peer, env.RequestID, peeled)
+		return
+	}
+	if len(peeled.Payload) != 32 {
+		return
+	}
+	next := hex.EncodeToString(peeled.Payload)
+	n.tapOnion(peer.id, next, env, peeled)
+	n.forwardOnion(peer, env.RequestID, next, peeled)
+}
+
+func (n *Node) tapOnion(prev, next string, env gossip.Envelope, peeled onion.Peeled) {
+	tap := n.onion.currentTap()
+	if tap == nil {
+		return
+	}
+	wire, _ := json.Marshal(env)
+	tap(onionTapEvent{prev: prev, next: next, wire: wire, peeled: append([]byte(nil), peeled.Payload...)})
+}
+
+// deliverOnionExit hands the payload to the packet callback under the
+// sender id sealed inside it, and confirms a probe. The id is the sender's
+// claim, readable only here: authenticate it at the application layer.
+func (n *Node) deliverOnionExit(peer *peerConn, leg string, peeled onion.Peeled) {
+	if len(peeled.Payload) < onionExitHeader {
+		return
+	}
+	kind := peeled.Payload[0]
+	if kind == onionKindProbe {
+		n.replyOnion(peer, leg, peeled.Return, onionReplyDelivered)
+		return
+	}
+	if kind != onionKindData {
+		return
+	}
+	var sender [32]byte
+	copy(sender[:], peeled.Payload[1:onionExitHeader])
+	data := append([]byte(nil), peeled.Payload[onionExitHeader:]...)
+	select {
+	case n.dispatchCh <- dispatchPacket{sender: sender, queueKey: decodePeerID(peer.id), data: data}:
+	default:
+		n.countInbound("__packet_dispatch_dropped__")
+	}
+}
+
+// forwardOnion passes a peeled packet on, if the owner consented and the
+// budget allows, and remembers the way back for the reply.
+func (n *Node) forwardOnion(prev *peerConn, prevLeg, next string, peeled onion.Peeled) {
+	consented, withinLimit := n.onion.admitForward(len(peeled.Next))
+	switch {
+	case !consented:
+		n.replyOnion(prev, prevLeg, peeled.Return, onionReplyRefused)
+		return
+	case !withinLimit:
+		n.replyOnion(prev, prevLeg, peeled.Return, onionReplyOverLimit)
+		return
+	case next == n.localPeerID():
+		n.replyOnion(prev, prevLeg, peeled.Return, onionReplyUnreachable)
+		return
+	}
+	leg := newLegID()
+	n.onion.forwarded.put(leg, &onionForward{prev: prev.id, prevLeg: prevLeg, next: next, ret: peeled.Return})
+	env := gossip.Envelope{Type: gossip.TypeOnion, RequestID: leg, Payload: peeled.Next}
+	n.mu.RLock()
+	target := n.peers[next]
+	n.mu.RUnlock()
+	if target != nil {
+		if !n.sendOrEnqueue(target, env) {
+			n.replyOnion(prev, prevLeg, peeled.Return, onionReplyUnreachable)
+		}
+		return
+	}
+	select {
+	case n.onion.dials <- struct{}{}:
+	default:
+		n.replyOnion(prev, prevLeg, peeled.Return, onionReplyUnreachable)
+		return
+	}
+	go n.dialAndForwardOnion(prev, prevLeg, next, env, peeled.Return)
+}
+
+// dialAndForwardOnion reaches a next hop this relay holds no session with.
+// It holds one dial slot, released when it returns.
+func (n *Node) dialAndForwardOnion(prev *peerConn, prevLeg, next string, env gossip.Envelope, ret *onion.Return) {
+	defer func() { <-n.onion.dials }()
+	if n.tryDirectConnect(next, onionDialTimeout) {
+		n.mu.RLock()
+		target := n.peers[next]
+		n.mu.RUnlock()
+		if target != nil && n.sendOrEnqueue(target, env) {
+			return
+		}
+	}
+	n.replyOnion(prev, prevLeg, ret, onionReplyUnreachable)
+}
+
+func (n *Node) replyOnion(peer *peerConn, leg string, ret *onion.Return, code byte) {
+	n.sendOrEnqueue(peer, gossip.Envelope{Type: gossip.TypeOnionReply, RequestID: leg, Payload: ret.Originate([]byte{code})})
+}
+
+// handleOnionReply routes a reply one link back: a relay re-wraps it for the
+// previous hop, the sender opens it. A reply is accepted only from the peer
+// the packet was sent to.
+func (n *Node) handleOnionReply(peer *peerConn, env gossip.Envelope) {
+	if peer == nil || env.RequestID == "" {
+		return
+	}
+	fromNext := func(f *onionForward) bool { return f.next == peer.id }
+	if forward, ok := n.onion.forwarded.take(env.RequestID, fromNext); ok {
+		n.mu.RLock()
+		prev := n.peers[forward.prev]
+		n.mu.RUnlock()
+		if prev != nil {
+			n.sendOrEnqueue(prev, gossip.Envelope{Type: gossip.TypeOnionReply, RequestID: forward.prevLeg, Payload: forward.ret.Wrap(env.Payload)})
+		}
+		return
+	}
+	fromFirst := func(s *onionSent) bool { return s.route.relays[0] == peer.id }
+	sent, ok := n.onion.sent.take(env.RequestID, fromFirst)
+	if !ok {
+		return
+	}
+	layer, msg, err := sent.circuit.Open(env.Payload)
+	if err != nil || len(msg) != 1 {
+		return
+	}
+	outcome := onionOutcome(layer, msg[0], len(sent.route.relays))
+	if outcome != nil {
+		n.failOnionRoute(sent.route, outcome)
+	}
+	if sent.done != nil {
+		if outcome != nil {
+			sent.done <- outcome
+		} else {
+			sent.done <- nil
+		}
+	}
+}
+
+// onionOutcome reads a reply from layer (0-based; relays first, then the
+// target): nil for the target's confirmation, otherwise the failed hop.
+func onionOutcome(layer int, code byte, relays int) *OnionHopError {
+	switch code {
+	case onionReplyDelivered:
+		if layer == relays {
+			return nil
+		}
+	case onionReplyUnreachable:
+		return &OnionHopError{Hop: layer + 2, Relays: relays, Reason: OnionHopUnreachable}
+	case onionReplyRefused:
+		return &OnionHopError{Hop: layer + 1, Relays: relays, Reason: OnionRelayRefused}
+	case onionReplyOverLimit:
+		return &OnionHopError{Hop: layer + 1, Relays: relays, Reason: OnionRelayOverLimit}
+	}
+	return &OnionHopError{Hop: layer + 1, Relays: relays, Reason: OnionHopUnreachable}
+}

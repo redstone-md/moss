@@ -275,6 +275,7 @@ func (n *Node) handleLANBeacon(src *net.UDPAddr, beacon lanBeacon) bool {
 		lastSeen:        now,
 		observations:    observations,
 		noiseStatic:     append([]byte(nil), current.noiseStatic...),
+		onion:           current.onion,
 	}
 	if n.started && len(n.peers) < n.config.MaxPeers {
 		if _, connected := n.peers[beacon.PeerID]; !connected {

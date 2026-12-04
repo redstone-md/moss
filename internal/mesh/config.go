@@ -105,6 +105,11 @@ type Config struct {
 	PeerCachePath   string          `json:"peer_cache_path"`
 	Veil            VeilConfig      `json:"veil"`
 	Telemetry       TelemetryConfig `json:"telemetry"`
+	// OnionRelay is the owner's consent to relay other people's onion
+	// traffic. Off by default: a node then never forwards an onion packet and
+	// never advertises itself as a relay. Sending over onion routes and
+	// receiving at the end of one need no consent.
+	OnionRelay OnionRelayConfig `json:"onion_relay"`
 	// MasqConfig carries direct peer connections inside Chrome-shaped TLS
 	// masquerading: every TCP dial and listener accept is carried inside
 	// a uTLS stream whose ClientHello carries the Chrome fingerprint
@@ -121,6 +126,18 @@ type Config struct {
 	// addresses, message ids. See internal/inspect.
 	Debug inspect.Config `json:"debug"`
 }
+
+// OnionRelayConfig is a node's onion-relay consent and its budget for it.
+// MaxBandwidthKBPS caps the onion packets the node forwards for everyone,
+// in KiB per second with up to one second of burst; zero means the default.
+type OnionRelayConfig struct {
+	Enabled          bool `json:"enabled"`
+	MaxBandwidthKBPS int  `json:"max_bandwidth_kbps"`
+}
+
+// defaultOnionRelayKBPS is the forwarding budget of a relay whose owner
+// opted in without naming one: about four audio calls or one video call.
+const defaultOnionRelayKBPS = 256
 
 // VeilConfig controls the Veil "Reality" DPI-resistant transport bearer.
 // It is disabled by default. When enabled, the client↔relay leg is

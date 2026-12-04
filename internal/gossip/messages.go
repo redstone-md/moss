@@ -49,6 +49,16 @@ const (
 	// the payload. Sent peer-to-peer like TypeDirect, never flooded.
 	TypeRoomInvite EnvelopeType = "room_invite"
 
+	// TypeOnion carries one fixed-size Sphinx packet to the next hop of an
+	// onion route (see internal/onion). It never names its sender: SenderID,
+	// RelaySource and TraceHops stay empty, and RequestID is a fresh random
+	// id per link, so no two links of a route share a value.
+	TypeOnion EnvelopeType = "onion"
+	// TypeOnionReply travels one link back along an onion route, answering
+	// the TypeOnion with the same RequestID. Its payload is a reply sealed by
+	// the hop that originated it and re-wrapped by every hop on the way back.
+	TypeOnionReply EnvelopeType = "onion_reply"
+
 	// Overlay (Kademlia) lookup. Only publicly reachable nodes answer these —
 	// a query cannot be delivered to a node nobody can dial — but any node,
 	// NAT'd included, may ask, since outbound dials always work.
@@ -94,7 +104,15 @@ type Envelope struct {
 	AdvertisedRelayCapable bool         `json:"advertised_relay_capable,omitempty"`
 	AdvertisedNoiseStatic  []byte       `json:"advertised_noise_static,omitempty"`
 	AdvertisedSignature    []byte       `json:"advertised_signature,omitempty"`
-	Reachable              bool         `json:"reachable,omitempty"`
+	// AdvertisedOnionKey is the advertised peer's public onion key, and
+	// AdvertisedOnionRelay its owner's consent to relay others' onion
+	// traffic. AdvertisedOnionSignature is the peer's own Ed25519 signature
+	// over both, separate from AdvertisedSignature so nodes that predate
+	// onion routing verify and forward the announcement unchanged.
+	AdvertisedOnionKey       []byte `json:"advertised_onion_key,omitempty"`
+	AdvertisedOnionRelay     bool   `json:"advertised_onion_relay,omitempty"`
+	AdvertisedOnionSignature []byte `json:"advertised_onion_signature,omitempty"`
+	Reachable                bool   `json:"reachable,omitempty"`
 	// Signature is the sender's Ed25519 signature over the envelope's
 	// meaning: TypePublish signs the publish sender payload (see
 	// publishSenderSignaturePayload), TypeRoomInvite signs the invite

@@ -203,6 +203,10 @@ func (n *Node) handleEnvelope(peer *peerConn, env gossip.Envelope) {
 		n.handlePong(peer, env)
 	case gossip.TypeDirect:
 		n.handleDirectPacket(peer, env)
+	case gossip.TypeOnion:
+		n.handleOnionPacket(peer, env)
+	case gossip.TypeOnionReply:
+		n.handleOnionReply(peer, env)
 	}
 }
 

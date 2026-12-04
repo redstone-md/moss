@@ -336,6 +336,7 @@ func (n *Node) updateKnownPeer(peerID, addr string, direct bool) {
 		observations:           appendObservation(current.observations, addr),
 		predictionObservations: append([]string(nil), current.predictionObservations...),
 		noiseStatic:            append([]byte(nil), current.noiseStatic...),
+		onion:                  current.onion,
 	}
 	n.wakeExplicitTargetLocked(peerID)
 }
