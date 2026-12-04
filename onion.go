@@ -1,0 +1,84 @@
+package moss
+
+import (
+	"time"
+
+	"github.com/redstone-md/moss/internal/mesh"
+)
+
+// OnionRelayConfig is the owner's consent to relay other people's onion
+// traffic and the bandwidth budget for it (KiB/s, 256 when zero). The zero
+// value, and a Config without it, relays nothing.
+type OnionRelayConfig = mesh.OnionRelayConfig
+
+// OnionRouteOptions chooses an onion route's relays: Hops of them (2 when
+// zero, at most 3) picked from consenting relays, or Relays named in order.
+type OnionRouteOptions = mesh.OnionRouteOptions
+
+// OnionHopError names the hop that broke a route and why. Hop counts from 1;
+// relays are 1..Relays and Relays+1 is the target.
+type OnionHopError = mesh.OnionHopError
+
+// OnionFailure says why a hop failed.
+type OnionFailure = mesh.OnionFailure
+
+const (
+	OnionHopUnreachable = mesh.OnionHopUnreachable
+	OnionRelayRefused   = mesh.OnionRelayRefused
+	OnionRelayOverLimit = mesh.OnionRelayOverLimit
+
+	MinOnionRelays = mesh.MinOnionRelays
+	MaxOnionRelays = mesh.MaxOnionRelays
+
+	// EventOnionRouteFailed is the event a broken open route reports.
+	EventOnionRouteFailed = mesh.EventOnionRouteFailed
+)
+
+var (
+	ErrOnionNoRoute         = mesh.ErrOnionNoRoute
+	ErrOnionNotOpen         = mesh.ErrOnionNotOpen
+	ErrOnionTimeout         = mesh.ErrOnionTimeout
+	ErrOnionPayloadTooLarge = mesh.ErrOnionPayloadTooLarge
+)
+
+// MaxOnionPayload is the largest SendOnion payload over relays relays.
+func MaxOnionPayload(relays int) int {
+	return mesh.MaxOnionPayload(relays)
+}
+
+// OpenOnionRoute builds an onion route to peerID through consenting relays
+// and confirms it with the target before returning. No relay learns both
+// this node and the target, and this node never contacts the target. The
+// error names a failed hop (*OnionHopError), or is ErrOnionNoRoute or
+// ErrOnionTimeout.
+func (n *Node) OpenOnionRoute(peerID string, opts OnionRouteOptions, timeout time.Duration) error {
+	return n.inner.OpenOnionRoute(peerID, opts, timeout)
+}
+
+// SendOnion sends payload over the open route to peerID without waiting for
+// delivery. The target receives it on its packet callback under this node's
+// id. Once a hop reports a failure, the next call returns it and the route
+// must be reopened.
+func (n *Node) SendOnion(peerID string, payload []byte) error {
+	return n.inner.SendOnion(peerID, payload)
+}
+
+// CloseOnionRoute forgets the route to peerID.
+func (n *Node) CloseOnionRoute(peerID string) {
+	n.inner.CloseOnionRoute(peerID)
+}
+
+// OnionRoute returns the relays of the open route to peerID, in order.
+func (n *Node) OnionRoute(peerID string) ([]string, bool) {
+	return n.inner.OnionRoute(peerID)
+}
+
+// SetOnionRelay changes the relay consent and budget at runtime.
+func (n *Node) SetOnionRelay(relay OnionRelayConfig) {
+	n.inner.SetOnionRelay(relay)
+}
+
+// OnionRelay returns the current relay consent and budget.
+func (n *Node) OnionRelay() OnionRelayConfig {
+	return n.inner.OnionRelay()
+}

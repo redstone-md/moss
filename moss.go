@@ -110,6 +110,10 @@ type Config struct {
 	// {"masq":{"enabled":false}} to opt out and run bare Noise.
 	Masq *MasqConfig `json:"masq,omitempty"`
 
+	// OnionRelay is the owner's consent to relay others' onion traffic, off
+	// when omitted. See OnionRelayConfig.
+	OnionRelay *OnionRelayConfig `json:"onion_relay,omitempty"`
+
 	IdentityPath string `json:"identity_path,omitempty"`
 }
 
@@ -248,6 +252,9 @@ func (c Config) toMeshConfig() mesh.Config {
 			Enabled:  c.Masq.Enabled,
 			CoverSNI: c.Masq.CoverSNI,
 		}
+	}
+	if c.OnionRelay != nil {
+		base.OnionRelay = *c.OnionRelay
 	}
 	if c.IdentityPath != "" {
 		base.PeerCachePath = filepath.Join(filepath.Dir(c.IdentityPath), "peers.json")
