@@ -73,6 +73,10 @@ const (
 	// TypeOnionMailboxAck answers a TypeOnionMailbox with the same RequestID;
 	// Payload is one status byte.
 	TypeOnionMailboxAck EnvelopeType = "onion_mailbox_ack"
+	// TypeOnionMailboxPacket is a TypeOnion packet a relay passes down the
+	// session that registered the mailbox AdvertisedPeerID. The receiver
+	// opens it only with that mailbox's key, never with its node's.
+	TypeOnionMailboxPacket EnvelopeType = "onion_mailbox_packet"
 
 	// Overlay (Kademlia) lookup. Only publicly reachable nodes answer these —
 	// a query cannot be delivered to a node nobody can dial — but any node,

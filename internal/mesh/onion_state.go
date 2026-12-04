@@ -162,19 +162,6 @@ func (s *onionState) rendezvousAt(mailbox string) *onionRendezvous {
 	return s.rendezvous[mailbox]
 }
 
-// rendezvousVia lists the rendezvous waiting at relay.
-func (s *onionState) rendezvousVia(relay string) []*onionRendezvous {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var held []*onionRendezvous
-	for _, rendezvous := range s.rendezvous {
-		if rendezvous.address.relay == relay {
-			held = append(held, rendezvous)
-		}
-	}
-	return held
-}
-
 func (s *onionState) currentGuard() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -520,7 +520,10 @@ introduction point:
 3. Each end opens a route from its rendezvous to the other's: through its
    own relay, an optional middle relay, and the other end's relay, whose
    layer names the mailbox. That relay passes the packet down the session
-   that registered the mailbox and never dials anyone for it.
+   that registered the mailbox, marked as mailbox traffic, and never dials
+   anyone for it. The end opens mailbox traffic only with that mailbox's
+   key, never with its node's, so sending to a mailbox cannot test which
+   node holds it.
 
 Each end's relay sees that end and the next relay, never the other end. The
 packets an end receives arrive under the other end's mailbox id, signed by

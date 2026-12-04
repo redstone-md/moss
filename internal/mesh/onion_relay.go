@@ -41,9 +41,6 @@ func (n *Node) handleOnionPacket(peer *peerConn, env gossip.Envelope) {
 	if peer == nil || env.RequestID == "" || len(env.Payload) != onionWireSize {
 		return
 	}
-	if n.peelForMailbox(peer, env) {
-		return
-	}
 	peeled, err := n.onion.key.Peel(env.Payload)
 	if err != nil {
 		n.countInbound("__onion_unpeelable__")
@@ -64,22 +61,26 @@ func (n *Node) handleOnionPacket(peer *peerConn, env gossip.Envelope) {
 	}
 }
 
-// peelForMailbox opens a packet sealed for one of this node's rendezvous,
-// which only arrives from the relay it waits at, and delivers it. It reports
-// whether one did.
-func (n *Node) peelForMailbox(peer *peerConn, env gossip.Envelope) bool {
-	for _, rendezvous := range n.onion.rendezvousVia(peer.id) {
-		peeled, err := rendezvous.key.Peel(env.Payload)
-		if err != nil {
-			continue
-		}
-		if peeled.Exit() {
-			n.tapOnion(peer.id, "", env, peeled)
-			n.deliverOnionExit(peer, env.RequestID, rendezvous.address.mailbox, peeled)
-		}
-		return true
+// handleMailboxPacket opens a packet a relay passed down for one of this
+// node's mailboxes. Only that mailbox's key opens it, and only as the exit
+// of its route: the node's own key never touches mailbox traffic, so a
+// packet sealed for the node and sent to a mailbox cannot tell anyone which
+// node holds the mailbox.
+func (n *Node) handleMailboxPacket(peer *peerConn, env gossip.Envelope) {
+	if peer == nil || env.RequestID == "" || len(env.Payload) != onionWireSize {
+		return
 	}
-	return false
+	rendezvous := n.onion.rendezvousAt(env.AdvertisedPeerID)
+	if rendezvous == nil || rendezvous.address.relay != peer.id {
+		return
+	}
+	peeled, err := rendezvous.key.Peel(env.Payload)
+	if err != nil || !peeled.Exit() {
+		n.countInbound("__onion_mailbox_unpeelable__")
+		return
+	}
+	n.tapOnion(peer.id, "", env, peeled)
+	n.deliverOnionExit(peer, env.RequestID, rendezvous.address.mailbox, peeled)
 }
 
 func (n *Node) tapOnion(prev, next string, env gossip.Envelope, peeled onion.Peeled) {
@@ -148,7 +149,8 @@ func (n *Node) forwardToMailbox(prev *peerConn, env gossip.Envelope, mailbox str
 	n.tapOnion(prev.id, owner.id, env, peeled)
 	leg := newLegID()
 	n.onion.forwarded.put(leg, &onionForward{prev: prev.id, prevLeg: env.RequestID, next: owner.id, ret: peeled.Return})
-	if !n.sendOrEnqueue(owner, gossip.Envelope{Type: gossip.TypeOnion, RequestID: leg, Payload: peeled.Next}) {
+	delivery := gossip.Envelope{Type: gossip.TypeOnionMailboxPacket, RequestID: leg, AdvertisedPeerID: mailbox, Payload: peeled.Next}
+	if !n.sendOrEnqueue(owner, delivery) {
 		n.replyOnion(prev, env.RequestID, peeled.Return, onionReplyUnreachable)
 	}
 }

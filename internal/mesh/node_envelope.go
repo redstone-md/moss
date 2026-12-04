@@ -213,6 +213,8 @@ func (n *Node) handleEnvelope(peer *peerConn, env gossip.Envelope) {
 		n.handleOnionMailbox(peer, env)
 	case gossip.TypeOnionMailboxAck:
 		n.handleOnionMailboxAck(env)
+	case gossip.TypeOnionMailboxPacket:
+		n.handleMailboxPacket(peer, env)
 	}
 }
 

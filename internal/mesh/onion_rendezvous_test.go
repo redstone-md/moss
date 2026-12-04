@@ -292,3 +292,41 @@ func TestAMailboxCannotBeClaimedWithoutItsKey(t *testing.T) {
 		t.Fatal("the mailbox changed hands without its key")
 	}
 }
+
+// A mailbox opens only with its own key. Whoever suspects which node holds a
+// mailbox cannot seal a probe for that node's advertised key, send it to the
+// mailbox and learn from the answer that they guessed right.
+func TestAMailboxNeverOpensWithTheNodeKey(t *testing.T) {
+	r := newRendezvousNet(t)
+	_, calleeAddress := r.call(t, 2, false)
+	parsed, _ := parseRendezvousAddress(calleeAddress)
+	waitForOnionKeys(t, r.outsider, r.middle, r.calleeRelay, r.callee)
+	directory := r.outsider.onion.directory.snapshot()
+	probe := func(key []byte, signedFor string) error {
+		route := &onionRoute{
+			target:  parsed.mailbox,
+			relays:  []string{onionID(r.middle), parsed.relay},
+			keys:    [][]byte{directory[onionID(r.middle)].key, directory[parsed.relay].key, key},
+			mailbox: true,
+		}
+		exit := append([]byte{onionKindProbe}, r.outsider.identity.PublicKeyBytes()...)
+		exit = append(exit, r.outsider.identity.Sign(onionExitSigned(decodePeerID(signedFor), onionKindProbe, nil))...)
+		done := make(chan error, 1)
+		if err := r.outsider.sendOnionPacket(route, exit, done); err != nil {
+			return err
+		}
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(3 * time.Second):
+			return ErrOnionTimeout
+		}
+	}
+
+	if err := probe(r.callee.onion.key.Public(), onionID(r.callee)); err == nil {
+		t.Fatal("a probe sealed for the callee's node key and sent to its mailbox was answered")
+	}
+	if err := probe(parsed.key, parsed.mailbox); err != nil {
+		t.Fatalf("control failed: a probe sealed for the mailbox key was not answered: %v", err)
+	}
+}
