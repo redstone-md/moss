@@ -119,6 +119,35 @@ from the cores they use:
 - **Traffic analysis.** A host's core sees the timing and size of relayed
   requests.
 
+### Onion routes
+
+Onion routes hide the sender from the target and keep any single relay from
+seeing both ends. They are not a mixnet:
+
+- **Timing.** Packets are forwarded at once, without mixing, delays or cover
+  traffic. Someone who watches the first and the last relay, or runs both,
+  can match the two ends by timing and volume.
+- **Operators.** Relays are distinct nodes, not distinct operators. A route
+  over relays run by one party gives that party both ends. A host that cares
+  names its relays (`relays` / `OnionRouteOptions.Relays`).
+- **Directory.** Onion keys and relay consent travel in flooded peer
+  announcements. A sender can only route through relays and to targets whose
+  announcement reached it, and the announcement also carries the node's
+  address. A stale announcement can name a relay that has since withdrawn
+  consent; that relay then refuses honestly.
+- **Reachability.** The last relay must already hold a session with the
+  target or be able to dial it directly (with hole punching). A relay does not
+  fall back to the relay path for the next hop, so a target behind a NAT no
+  relay can punch cannot be reached over an onion route.
+- **Silent loss.** A relay that drops packets without answering is not
+  detected; only refusals, limits and unreachable next hops are reported.
+- **Replays.** Each node remembers the last 65 536 packets it peeled. An older
+  replay is processed again.
+- **Size.** Payloads are capped at 1786 bytes over 2 relays and 1721 over 3;
+  every packet is 2114 bytes on the wire whatever it carries.
+- **Fairness.** A relay's bandwidth limit is shared by all senders; one busy
+  sender can use it up for the rest.
+
 ### TUN fragmentation edge cases
 
 - Outbound IP packets between the MTU and the 64KB hard cap are fragmented

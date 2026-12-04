@@ -11,6 +11,25 @@ later. Nothing is deleted: the tags stay published because builds that already
 resolved them must keep resolving them.
 
 
+## [Unreleased]
+
+### Added
+- **Onion routes for directed packets.** A node can send directed payloads
+  to a peer through 2 or 3 relays of the caller's choice
+  (`OpenOnionRoute` / `SendOnion`, FFI `Moss_OpenOnionRoute` /
+  `Moss_SendOnion`) without contacting the peer and without any relay
+  learning both ends. Packets are fixed-size Sphinx packets built with
+  lightning-onion; the target proves the sender by a signature only it can
+  read. A node relays others' onion traffic only when its owner opted in
+  (`onion_relay.enabled`, default off, or `Moss_SetOnionRelay`), and within
+  `onion_relay.max_bandwidth_kbps`. A relay that refuses, is over its limit
+  or cannot reach the next hop answers back along the route, so the sender
+  learns which hop failed (codes -16 to -19, event 13). Every peer
+  announcement now carries the node's onion key and relay consent under a
+  separate signature; older nodes verify and forward announcements as
+  before. See docs/API.md, Onion Routes, and docs/KNOWN_LIMITATIONS.md.
+
+
 ## [0.8.32] - 2026-09-16
 
 ### Changed
