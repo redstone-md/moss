@@ -1,6 +1,7 @@
 package mesh
 
 import (
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -29,8 +30,16 @@ const (
 	onionKindData  byte = 2
 )
 
-// onionExitHeader is the kind byte plus the sender's 32-byte id.
-const onionExitHeader = 1 + 32
+// The exit payload is kind || sender id || signature || data. The sender's
+// Ed25519 signature over the target id, kind and data proves the sender id to
+// the target; it sits in the innermost layer, which only the target opens.
+const (
+	onionSenderEnd  = 1 + 32
+	onionExitHeader = onionSenderEnd + ed25519.SignatureSize
+)
+
+// onionExitLabel separates exit signatures from every other Moss signature.
+const onionExitLabel = "moss/onion-exit/v1\x00"
 
 var (
 	// ErrOnionNoRoute means the directory cannot build the requested route:
@@ -130,7 +139,7 @@ func (n *Node) openOnionRoute(target string, opts OnionRouteOptions, timeout tim
 		return &OnionHopError{Hop: 1, Relays: len(route.relays), Reason: OnionHopUnreachable}
 	}
 	done := make(chan error, 1)
-	if err := n.sendOnionPacket(route, onionKindProbe, nil, done); err != nil {
+	if err := n.sendOnionPacket(route, n.onionExit(onionKindProbe, target, nil), done); err != nil {
 		return err
 	}
 	select {
@@ -172,7 +181,7 @@ func (n *Node) sendOnion(target string, payload []byte) error {
 	if len(payload) > MaxOnionPayload(len(route.relays)) {
 		return ErrOnionPayloadTooLarge
 	}
-	return n.sendOnionPacket(route, onionKindData, payload, nil)
+	return n.sendOnionPacket(route, n.onionExit(onionKindData, target, payload), nil)
 }
 
 // noteOnionError keeps a failure's text for LastError, which FFI hosts read
@@ -270,9 +279,24 @@ func (n *Node) pickOnionRelays(target string, hops int, directory map[string]oni
 	return append(connected, others...)[:hops], nil
 }
 
-// sendOnionPacket seals one packet over route and hands it to the first
+// onionExit builds the payload the target opens, signed for target.
+func (n *Node) onionExit(kind byte, target string, data []byte) []byte {
+	exit := make([]byte, 0, onionExitHeader+len(data))
+	exit = append(append(exit, kind), n.identity.PublicKeyBytes()...)
+	exit = append(exit, n.identity.Sign(onionExitSigned(decodePeerID(target), kind, data))...)
+	return append(exit, data...)
+}
+
+// onionExitSigned is the message an exit signature covers.
+func onionExitSigned(target [32]byte, kind byte, data []byte) []byte {
+	signed := make([]byte, 0, len(onionExitLabel)+33+len(data))
+	signed = append(append(append(signed, onionExitLabel...), target[:]...), kind)
+	return append(signed, data...)
+}
+
+// sendOnionPacket seals exit over route and hands the packet to the first
 // relay. done, when set, receives the outcome the route's reply reports.
-func (n *Node) sendOnionPacket(route *onionRoute, kind byte, data []byte, done chan error) error {
+func (n *Node) sendOnionPacket(route *onionRoute, exit []byte, done chan error) error {
 	layers := make([]onion.Layer, 0, len(route.keys))
 	for i := range route.relays {
 		next := route.target
@@ -282,8 +306,6 @@ func (n *Node) sendOnionPacket(route *onionRoute, kind byte, data []byte, done c
 		nextID := decodePeerID(next)
 		layers = append(layers, onion.Layer{Key: route.keys[i], Payload: nextID[:]})
 	}
-	exit := make([]byte, 0, onionExitHeader+len(data))
-	exit = append(append(append(exit, kind), n.identity.PublicKeyBytes()...), data...)
 	layers = append(layers, onion.Layer{Key: route.keys[len(route.relays)], Payload: exit})
 	packet, circuit, err := onion.Seal(layers)
 	if err != nil {

@@ -170,3 +170,33 @@ func TestOnionRelayEnforcesItsBandwidthLimit(t *testing.T) {
 		t.Fatalf("relay forwarded %d packets, its limit allows %d", delivered, allowance)
 	}
 }
+
+// The sender id a target reports is proven by the sender's signature sealed
+// inside the innermost layer: a packet naming someone else is dropped.
+func TestOnionTargetDropsAPacketWithAForgedSender(t *testing.T) {
+	sender, hops, target := onionChain(t, 2)
+	sink := sinkPackets(target)
+	if err := sender.OpenOnionRoute(onionID(target), OnionRouteOptions{Hops: 2}, 10*time.Second); err != nil {
+		t.Fatalf("OpenOnionRoute: %v", err)
+	}
+	sender.onion.mu.Lock()
+	route := sender.onion.routes[onionID(target)]
+	sender.onion.mu.Unlock()
+
+	forged := sender.onionExit(onionKindData, onionID(target), []byte("from someone else"))
+	impersonated := hops[0].PublicKey()
+	copy(forged[1:onionSenderEnd], impersonated[:])
+	if err := sender.sendOnionPacket(route, forged, nil); err != nil {
+		t.Fatalf("sendOnionPacket: %v", err)
+	}
+	if err := sender.SendOnion(onionID(target), []byte("genuine")); err != nil {
+		t.Fatalf("SendOnion: %v", err)
+	}
+
+	// Both packets ride the same relays and delivery queue in order, so a
+	// forged packet that got through would arrive first.
+	sink.waitFor(t, 1)
+	if string(sink.got[0]) != "genuine" || sink.senders[0] != onionID(sender) {
+		t.Fatalf("target accepted %q from %s first", sink.got[0], sink.senders[0])
+	}
+}

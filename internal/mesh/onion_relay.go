@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"time"
 
+	mcrypto "github.com/redstone-md/moss/internal/crypto"
+
 	"github.com/redstone-md/moss/internal/gossip"
 	"github.com/redstone-md/moss/internal/onion"
 )
@@ -73,27 +75,29 @@ func (n *Node) tapOnion(prev, next string, env gossip.Envelope, peeled onion.Pee
 }
 
 // deliverOnionExit hands the payload to the packet callback under the
-// sender id sealed inside it, and confirms a probe. The id is the sender's
-// claim, readable only here: authenticate it at the application layer.
+// sender id sealed inside it, and confirms a probe. A payload whose
+// signature does not prove that id is dropped and counted.
 func (n *Node) deliverOnionExit(peer *peerConn, leg string, peeled onion.Peeled) {
-	if len(peeled.Payload) < onionExitHeader {
+	exit := peeled.Payload
+	if len(exit) < onionExitHeader {
 		return
 	}
-	kind := peeled.Payload[0]
-	if kind == onionKindProbe {
+	kind, sender, data := exit[0], exit[1:onionSenderEnd], exit[onionExitHeader:]
+	signed := onionExitSigned(decodePeerID(n.localPeerID()), kind, data)
+	if !mcrypto.Verify(sender, signed, exit[onionSenderEnd:onionExitHeader]) {
+		n.countInbound("__onion_sender_unproven__")
+		return
+	}
+	switch kind {
+	case onionKindProbe:
 		n.replyOnion(peer, leg, peeled.Return, onionReplyDelivered)
-		return
-	}
-	if kind != onionKindData {
-		return
-	}
-	var sender [32]byte
-	copy(sender[:], peeled.Payload[1:onionExitHeader])
-	data := append([]byte(nil), peeled.Payload[onionExitHeader:]...)
-	select {
-	case n.dispatchCh <- dispatchPacket{sender: sender, queueKey: decodePeerID(peer.id), data: data}:
-	default:
-		n.countInbound("__packet_dispatch_dropped__")
+	case onionKindData:
+		packet := dispatchPacket{sender: [32]byte(sender), queueKey: decodePeerID(peer.id), data: append([]byte(nil), data...)}
+		select {
+		case n.dispatchCh <- packet:
+		default:
+			n.countInbound("__packet_dispatch_dropped__")
+		}
 	}
 }
 
