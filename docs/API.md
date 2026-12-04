@@ -419,9 +419,10 @@ relays no relay sees both ends. A route of one relay is refused for that
 reason.
 
 Relays are nodes whose owner opted in (`onion_relay.enabled`, off by
-default, or `Moss_SetOnionRelay`). Every node advertises a public onion key
-in its peer announcements, signed by its identity key, together with that
-consent; a sender builds routes from what its directory has learned. Sending
+default, or `Moss_SetOnionRelay`). Every node floods an onion advert: its
+public onion key and that consent, signed by its identity key and stamped
+with when it was issued, without any address. A sender builds routes from
+the adverts it has learned, and a newer advert replaces an older one. Sending
 and receiving need no consent. A relay without consent answers a packet with
 a refusal instead of forwarding it, and a relay forwards at most
 `onion_relay.max_bandwidth_kbps` KiB/s (256 by default, with one second of

@@ -130,19 +130,31 @@ seeing both ends. They are not a mixnet:
 - **Operators.** Relays are distinct nodes, not distinct operators. A route
   over relays run by one party gives that party both ends. A host that cares
   names its relays (`relays` / `OnionRouteOptions.Relays`).
-- **Directory.** Onion keys and relay consent travel in flooded peer
-  announcements. A sender can only route through relays and to targets whose
-  announcement reached it, and the announcement also carries the node's
-  address. A stale announcement can name a relay that has since withdrawn
-  consent; that relay then refuses honestly.
+- **Directory.** Onion keys and relay consent travel in flooded onion
+  adverts, a new gossip type that older nodes neither read nor forward. A
+  sender can only route through relays and to targets whose advert reached
+  it; a new peer is handed the 24 freshest, and each node keeps 4096. Until a
+  withdrawal reaches a sender, it may still pick that relay, which then
+  refuses honestly.
 - **Reachability.** The last relay must already hold a session with the
   target or be able to dial it directly (with hole punching). A relay does not
   fall back to the relay path for the next hop, so a target behind a NAT no
   relay can punch cannot be reached over an onion route.
 - **Silent loss.** A relay that drops packets without answering is not
   detected; only refusals, limits and unreachable next hops are reported.
-- **Replays.** Each node remembers the last 65 536 packets it peeled. An older
-  replay is processed again.
+- **Replays.** Each node remembers the last 65 536 packets it peeled, in
+  memory. An older replay, or any replay after the node restarts (its onion
+  key is stable), is processed again: a relay that recorded a packet can
+  deliver its payload to the target a second time, under the original
+  sender's valid signature. Applications must reject duplicates themselves
+  (DTLS-SRTP and MLS already do).
+- **Sender's own node.** Onion routes do not stop ordinary peer discovery: a
+  sender whose node learns the target's address may still open a direct
+  session to it, which shows each side the other's address regardless of
+  the route. Hiding addresses from discovery is a separate change.
+- **UDP carriers.** An onion envelope is about 3 KB. On a datagram session a
+  sender or relay moves the next hop to a stream carrier when it can, but
+  until then packets ride IP fragments, which some paths drop.
 - **Size.** Payloads are capped at 1786 bytes over 2 relays and 1721 over 3;
   every packet is 2114 bytes on the wire whatever it carries.
 - **Fairness.** A relay's bandwidth limit is shared by all senders; one busy

@@ -24,10 +24,9 @@ resolved them must keep resolving them.
   (`onion_relay.enabled`, default off, or `Moss_SetOnionRelay`), and within
   `onion_relay.max_bandwidth_kbps`. A relay that refuses, is over its limit
   or cannot reach the next hop answers back along the route, so the sender
-  learns which hop failed (codes -16 to -19, event 13). Every peer
-  announcement now carries the node's onion key and relay consent under a
-  separate signature; older nodes verify and forward announcements as
-  before. See docs/API.md, Onion Routes, and docs/KNOWN_LIMITATIONS.md.
+  learns which hop failed (codes -16 to -19, event 13). Onion keys and
+  relay consent travel in a new signed `onion_advert` gossip envelope that
+  carries no address; peer announcements are unchanged. See docs/API.md, Onion Routes, and docs/KNOWN_LIMITATIONS.md.
 
 
 ## [0.8.32] - 2026-09-16
