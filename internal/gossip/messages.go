@@ -58,6 +58,11 @@ const (
 	// the TypeOnion with the same RequestID. Its payload is a reply sealed by
 	// the hop that originated it and re-wrapped by every hop on the way back.
 	TypeOnionReply EnvelopeType = "onion_reply"
+	// TypeOnionAdvert carries one peer's onion key (AdvertisedOnionKey) and
+	// its owner's relay consent (AdvertisedOnionRelay), issued at Sequence
+	// (Unix nanoseconds) and signed by AdvertisedPeerID in Signature. It is
+	// flooded like a peer announcement but carries no address.
+	TypeOnionAdvert EnvelopeType = "onion_advert"
 
 	// Overlay (Kademlia) lookup. Only publicly reachable nodes answer these —
 	// a query cannot be delivered to a node nobody can dial — but any node,
@@ -104,15 +109,11 @@ type Envelope struct {
 	AdvertisedRelayCapable bool         `json:"advertised_relay_capable,omitempty"`
 	AdvertisedNoiseStatic  []byte       `json:"advertised_noise_static,omitempty"`
 	AdvertisedSignature    []byte       `json:"advertised_signature,omitempty"`
-	// AdvertisedOnionKey is the advertised peer's public onion key, and
-	// AdvertisedOnionRelay its owner's consent to relay others' onion
-	// traffic. AdvertisedOnionSignature is the peer's own Ed25519 signature
-	// over both, separate from AdvertisedSignature so nodes that predate
-	// onion routing verify and forward the announcement unchanged.
-	AdvertisedOnionKey       []byte `json:"advertised_onion_key,omitempty"`
-	AdvertisedOnionRelay     bool   `json:"advertised_onion_relay,omitempty"`
-	AdvertisedOnionSignature []byte `json:"advertised_onion_signature,omitempty"`
-	Reachable                bool   `json:"reachable,omitempty"`
+	// AdvertisedOnionKey and AdvertisedOnionRelay are the payload of a
+	// TypeOnionAdvert.
+	AdvertisedOnionKey   []byte `json:"advertised_onion_key,omitempty"`
+	AdvertisedOnionRelay bool   `json:"advertised_onion_relay,omitempty"`
+	Reachable            bool   `json:"reachable,omitempty"`
 	// Signature is the sender's Ed25519 signature over the envelope's
 	// meaning: TypePublish signs the publish sender payload (see
 	// publishSenderSignaturePayload), TypeRoomInvite signs the invite

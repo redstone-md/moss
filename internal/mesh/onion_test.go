@@ -84,7 +84,7 @@ func TestOnionRelayWithoutConsentRefusesToForward(t *testing.T) {
 	target := o.start(onionNodeSpec{maxPeers: 1, links: []*Node{unwilling}})
 	sender := o.start(onionNodeSpec{maxPeers: 1, links: []*Node{willing}})
 	waitForOnionKeys(t, sender, willing, unwilling, target)
-	sink := sinkPackets(target)
+	reached := tapOnionNodes(target)
 
 	route := OnionRouteOptions{Relays: []string{onionID(willing), onionID(unwilling)}}
 	err := sender.OpenOnionRoute(onionID(target), route, 10*time.Second)
@@ -93,7 +93,9 @@ func TestOnionRelayWithoutConsentRefusesToForward(t *testing.T) {
 	if !errors.As(err, &hopErr) || hopErr.Hop != 2 || hopErr.Reason != OnionRelayRefused {
 		t.Fatalf("route through a relay that never opted in returned %v", err)
 	}
-	if sink.count() != 0 {
+	reached.mu.Lock()
+	defer reached.mu.Unlock()
+	if len(reached.byNode[onionID(target)]) != 0 {
 		t.Fatal("the unwilling relay forwarded the packet anyway")
 	}
 }
@@ -198,5 +200,24 @@ func TestOnionTargetDropsAPacketWithAForgedSender(t *testing.T) {
 	sink.waitFor(t, 1)
 	if string(sink.got[0]) != "genuine" || sink.senders[0] != onionID(sender) {
 		t.Fatalf("target accepted %q from %s first", sink.got[0], sink.senders[0])
+	}
+}
+
+// Withdrawing consent reaches senders, and replaying the relay's older,
+// consenting advert does not bring it back.
+func TestOnionRelayThatWithdrawsConsentIsNoLongerPicked(t *testing.T) {
+	sender, hops, target := onionChain(t, 2)
+	consenting := hops[1].onion.localAdvert().envelope()
+
+	hops[1].SetOnionRelay(OnionRelayConfig{})
+	deadline := time.Now().Add(10 * time.Second)
+	for sender.onion.directory.snapshot()[onionID(hops[1])].relay && time.Now().Before(deadline) {
+		time.Sleep(25 * time.Millisecond)
+	}
+	sender.handleOnionAdvert(nil, consenting)
+
+	err := sender.OpenOnionRoute(onionID(target), OnionRouteOptions{Hops: 2}, time.Second)
+	if !errors.Is(err, ErrOnionNoRoute) {
+		t.Fatalf("a route needing the withdrawn relay returned %v", err)
 	}
 }

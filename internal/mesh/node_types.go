@@ -525,7 +525,6 @@ type knownPeer struct {
 	noiseStatic            []byte
 	signature              []byte
 	thirdPartyDialable     bool
-	onion                  onionAdvert
 }
 
 type meshInfo struct {

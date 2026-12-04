@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"sync"
 
+	"github.com/redstone-md/moss/internal/gossip"
 	"github.com/redstone-md/moss/internal/nat"
 	"github.com/redstone-md/moss/internal/onion"
 )
@@ -20,12 +21,14 @@ const onionDialSlots = 8
 // consent and budget, the routes it opened, and the reply paths of packets in
 // flight. It has its own lock and never takes the node lock while holding it.
 type onionState struct {
-	key   *onion.Key
-	dials chan struct{}
+	key       *onion.Key
+	dials     chan struct{}
+	directory *onionDirectory
 
 	mu        sync.Mutex
 	relay     OnionRelayConfig
 	bucket    *nat.TokenBucket
+	local     onionAdvert
 	routes    map[string]*onionRoute
 	sent      *legTable[*onionSent]
 	forwarded *legTable[*onionForward]
@@ -53,7 +56,7 @@ type onionForward struct {
 type onionTapEvent struct {
 	prev   string
 	next   string
-	wire   []byte
+	env    gossip.Envelope
 	peeled []byte
 }
 
@@ -65,6 +68,7 @@ func newOnionState(seed []byte, relay OnionRelayConfig) (*onionState, error) {
 	state := &onionState{
 		key:       key,
 		dials:     make(chan struct{}, onionDialSlots),
+		directory: newOnionDirectory(),
 		routes:    make(map[string]*onionRoute),
 		sent:      newLegTable[*onionSent](onionLegWindow),
 		forwarded: newLegTable[*onionForward](onionLegWindow),
@@ -82,6 +86,19 @@ func (s *onionState) setRelay(relay OnionRelayConfig) {
 	defer s.mu.Unlock()
 	s.relay = relay
 	s.bucket = nat.NewTokenBucket(rate, rate)
+}
+
+// localAdvert is this node's current signed advert.
+func (s *onionState) localAdvert() onionAdvert {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.local
+}
+
+func (s *onionState) setLocalAdvert(advert onionAdvert) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.local = advert
 }
 
 func (s *onionState) relayConfig() OnionRelayConfig {

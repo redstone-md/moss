@@ -2,7 +2,6 @@ package mesh
 
 import (
 	"encoding/hex"
-	"encoding/json"
 	"time"
 
 	mcrypto "github.com/redstone-md/moss/internal/crypto"
@@ -23,15 +22,10 @@ const (
 const onionDialTimeout = 3 * time.Second
 
 // SetOnionRelay applies the owner's relay consent and budget at runtime
-// and re-announces the node, so senders learn the change.
+// and re-advertises the node, so senders learn the change.
 func (n *Node) SetOnionRelay(relay OnionRelayConfig) {
 	n.onion.setRelay(relay)
-	n.mu.RLock()
-	started := n.started
-	n.mu.RUnlock()
-	if started {
-		n.broadcastPeerAnnouncement(n.localKnownPeer(), "")
-	}
+	n.announceOnionAdvert()
 }
 
 // OnionRelay returns the owner's current relay consent and budget.
@@ -70,8 +64,7 @@ func (n *Node) tapOnion(prev, next string, env gossip.Envelope, peeled onion.Pee
 	if tap == nil {
 		return
 	}
-	wire, _ := json.Marshal(env)
-	tap(onionTapEvent{prev: prev, next: next, wire: wire, peeled: append([]byte(nil), peeled.Payload...)})
+	tap(onionTapEvent{prev: prev, next: next, env: env, peeled: append([]byte(nil), peeled.Payload...)})
 }
 
 // deliverOnionExit hands the payload to the packet callback under the
@@ -126,6 +119,7 @@ func (n *Node) forwardOnion(prev *peerConn, prevLeg, next string, peeled onion.P
 		if !n.sendOrEnqueue(target, env) {
 			n.replyOnion(prev, prevLeg, peeled.Return, onionReplyUnreachable)
 		}
+		n.preferOnionStreamLater(next)
 		return
 	}
 	select {
@@ -152,6 +146,38 @@ func (n *Node) dialAndForwardOnion(prev *peerConn, prevLeg, next string, env gos
 	n.replyOnion(prev, prevLeg, ret, onionReplyUnreachable)
 }
 
+// preferOnionStream moves the session with peerID to a stream carrier when
+// it rides datagrams: an onion envelope is about 3 KB, more than one
+// datagram carries safely across paths that drop IP fragments. It blocks for
+// at most one handshake and retries a peer at most once a minute.
+func (n *Node) preferOnionStream(peerID string) {
+	n.mu.RLock()
+	peer := n.peers[peerID]
+	n.mu.RUnlock()
+	if peer != nil && !peer.relayed {
+		n.preferRelayStream(peer)
+	}
+}
+
+// preferOnionStreamLater runs preferOnionStream off the read loop, using a
+// dial slot, when one is free.
+func (n *Node) preferOnionStreamLater(peerID string) {
+	n.mu.RLock()
+	peer := n.peers[peerID]
+	n.mu.RUnlock()
+	if peer == nil || peer.relayed || peer.session == nil || isStreamNetwork(peer.session.RemoteAddr()) {
+		return
+	}
+	select {
+	case n.onion.dials <- struct{}{}:
+		go func() {
+			defer func() { <-n.onion.dials }()
+			n.preferRelayStream(peer)
+		}()
+	default:
+	}
+}
+
 func (n *Node) replyOnion(peer *peerConn, leg string, ret *onion.Return, code byte) {
 	n.sendOrEnqueue(peer, gossip.Envelope{Type: gossip.TypeOnionReply, RequestID: leg, Payload: ret.Originate([]byte{code})})
 }
@@ -160,7 +186,7 @@ func (n *Node) replyOnion(peer *peerConn, leg string, ret *onion.Return, code by
 // previous hop, the sender opens it. A reply is accepted only from the peer
 // the packet was sent to.
 func (n *Node) handleOnionReply(peer *peerConn, env gossip.Envelope) {
-	if peer == nil || env.RequestID == "" {
+	if peer == nil || env.RequestID == "" || len(env.Payload) != onion.ReplySize {
 		return
 	}
 	fromNext := func(f *onionForward) bool { return f.next == peer.id }

@@ -131,6 +131,7 @@ func (n *Node) openOnionRoute(target string, opts OnionRouteOptions, timeout tim
 	if timeout <= 0 {
 		timeout = n.config.HandshakeTimeout()
 	}
+	deadline := time.Now().Add(timeout)
 	route, err := n.buildOnionRoute(target, opts)
 	if err != nil {
 		return err
@@ -138,13 +139,16 @@ func (n *Node) openOnionRoute(target string, opts OnionRouteOptions, timeout tim
 	if !n.tryDirectConnect(route.relays[0], timeout) {
 		return &OnionHopError{Hop: 1, Relays: len(route.relays), Reason: OnionHopUnreachable}
 	}
+	n.preferOnionStream(route.relays[0])
 	done := make(chan error, 1)
 	if err := n.sendOnionPacket(route, n.onionExit(onionKindProbe, target, nil), done); err != nil {
 		return err
 	}
+	wait := time.NewTimer(time.Until(deadline))
+	defer wait.Stop()
 	select {
 	case err = <-done:
-	case <-time.After(timeout):
+	case <-wait.C:
 		err = ErrOnionTimeout
 	}
 	if err != nil {
@@ -212,7 +216,7 @@ func (n *Node) OnionRoute(target string) ([]string, bool) {
 }
 
 func (n *Node) buildOnionRoute(target string, opts OnionRouteOptions) (*onionRoute, error) {
-	directory := n.onionDirectory()
+	directory := n.onion.directory.snapshot()
 	targetAdvert, ok := directory[target]
 	if !ok {
 		return nil, fmt.Errorf("%w: no onion key known for the target", ErrOnionNoRoute)
@@ -255,7 +259,8 @@ func (n *Node) checkOnionRelays(target string, relays []string) error {
 
 // pickOnionRelays draws hops consenting relays at random. The first is a
 // relay this node is already connected to when there is one, so the sender's
-// address is shown to as few relays as possible.
+// address is shown to as few relays as possible; the rest are drawn from all
+// other consenting relays alike.
 func (n *Node) pickOnionRelays(target string, hops int, directory map[string]onionAdvert) ([]string, error) {
 	if hops == 0 {
 		hops = DefaultOnionRelays
@@ -274,9 +279,15 @@ func (n *Node) pickOnionRelays(target string, hops int, directory map[string]oni
 	if len(connected)+len(others) < hops {
 		return nil, fmt.Errorf("%w: %d consenting relays known, %d needed", ErrOnionNoRoute, len(connected)+len(others), hops)
 	}
-	rand.Shuffle(len(connected), func(i, j int) { connected[i], connected[j] = connected[j], connected[i] })
-	rand.Shuffle(len(others), func(i, j int) { others[i], others[j] = others[j], others[i] })
-	return append(connected, others...)[:hops], nil
+	shuffle := func(ids []string) { rand.Shuffle(len(ids), func(i, j int) { ids[i], ids[j] = ids[j], ids[i] }) }
+	shuffle(connected)
+	var route []string
+	if len(connected) > 0 {
+		route, connected = []string{connected[0]}, connected[1:]
+	}
+	rest := slices.Concat(connected, others)
+	shuffle(rest)
+	return append(route, rest...)[:hops], nil
 }
 
 // onionExit builds the payload the target opens, signed for target.

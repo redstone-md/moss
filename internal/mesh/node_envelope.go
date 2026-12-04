@@ -21,7 +21,7 @@ const (
 // that is redundant by design, so discarding a surplus one costs nothing.
 func isAnnounceType(t gossip.EnvelopeType) bool {
 	switch t {
-	case gossip.TypePeerAnnounce, gossip.TypeSupernodeAnnounce, gossip.TypeSupernodeRevoke:
+	case gossip.TypePeerAnnounce, gossip.TypeSupernodeAnnounce, gossip.TypeSupernodeRevoke, gossip.TypeOnionAdvert:
 		return true
 	}
 	return false
@@ -207,6 +207,8 @@ func (n *Node) handleEnvelope(peer *peerConn, env gossip.Envelope) {
 		n.handleOnionPacket(peer, env)
 	case gossip.TypeOnionReply:
 		n.handleOnionReply(peer, env)
+	case gossip.TypeOnionAdvert:
+		n.handleOnionAdvert(peer, env)
 	}
 }
 

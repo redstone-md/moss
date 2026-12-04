@@ -33,6 +33,9 @@ const (
 // and a fixed size keeps replies from leaking what they say.
 const replyBodySize = 260
 
+// ReplySize is the size of every reply on the wire, at every hop.
+const ReplySize = sphinx.HMACSize + replyBodySize
+
 // replayWindow bounds how many packets a key remembers for replay refusal.
 const replayWindow = 1 << 16
 

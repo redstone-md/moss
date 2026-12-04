@@ -63,13 +63,12 @@ func waitForOnionKeys(t *testing.T, node *Node, want ...*Node) {
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		missing := 0
-		node.mu.RLock()
+		directory := node.onion.directory.snapshot()
 		for _, peer := range want {
-			if len(node.knownPeers[onionID(peer)].onion.key) == 0 {
+			if _, known := directory[onionID(peer)]; !known {
 				missing++
 			}
 		}
-		node.mu.RUnlock()
 		if missing == 0 {
 			return
 		}

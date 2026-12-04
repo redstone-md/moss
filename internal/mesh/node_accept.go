@@ -878,7 +878,6 @@ func (n *Node) registerPeerFromPacket(ctx context.Context, session *transport.Se
 		observations:           appendObservation(current.observations, knownAddr),
 		predictionObservations: appendObservation(current.predictionObservations, knownAddr),
 		noiseStatic:            append([]byte(nil), remoteStatic[:]...),
-		onion:                  current.onion,
 	}
 	n.resetExplicitTargetLocked(peerID)
 	n.scoring.Ensure(peerID)
