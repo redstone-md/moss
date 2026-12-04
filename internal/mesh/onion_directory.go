@@ -160,8 +160,11 @@ func (n *Node) floodOnionAdvert(advert onionAdvert, excludePeerID string) {
 }
 
 // sendOnionAdverts introduces a new peer to this node's advert and the
-// freshest ones it knows.
+// freshest ones it knows, under the same policy as the peer catalog.
 func (n *Node) sendOnionAdverts(peer *peerConn) {
+	if peer == nil || !n.canSharePeerExchangeWithPeer(peer.id) {
+		return
+	}
 	n.sendOrEnqueue(peer, n.onion.localAdvert().envelope())
 	for _, advert := range n.onion.directory.newest(onionAdvertSnapshotCap) {
 		if advert.peerID != peer.id {

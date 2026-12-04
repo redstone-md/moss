@@ -69,7 +69,6 @@ func (n *Node) sendKnownPeerSnapshot(peer *peerConn) {
 		return
 	}
 	n.sendOrEnqueue(peer, n.peerAnnouncementEnvelope(n.localKnownPeer()))
-	n.sendOnionAdverts(peer)
 	if n.restrained() {
 		n.announceLocalSubscriptionsToPeer(peer)
 		return

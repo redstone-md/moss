@@ -674,6 +674,7 @@ func (n *Node) activateRelayedPeer(peer *peerConn) {
 		return
 	}
 	n.sendKnownPeerSnapshot(peer)
+	n.sendOnionAdverts(peer)
 	for _, channel := range n.pubsub.SnapshotLocal() {
 		n.maintainTopicMesh(channel)
 	}
