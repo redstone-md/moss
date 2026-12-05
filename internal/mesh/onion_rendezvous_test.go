@@ -258,6 +258,26 @@ func TestARelayWithoutConsentHoldsNoMailbox(t *testing.T) {
 	}
 }
 
+// Mailbox registrations draw on the relay owner's budget like the packets
+// they bring: a relay over its limit takes no more.
+func TestARelayOverItsLimitHoldsNoMoreMailboxes(t *testing.T) {
+	o := newOnionNet(t)
+	relay := o.start(onionNodeSpec{relay: true, limitKiB: 1})
+	end := o.start(onionNodeSpec{maxPeers: 1, links: []*Node{relay}})
+	waitForPeerCount(t, end, 1)
+
+	for range 64 {
+		rendezvous, err := newOnionRendezvous(onionID(relay))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !end.registerMailbox(rendezvous, 3*time.Second) {
+			return
+		}
+	}
+	t.Fatal("a relay with 1 KiB/s took 64 mailboxes at once")
+}
+
 // Only the holder of a mailbox key can register it, so whoever learned an
 // address cannot divert the packets sent to it.
 func TestAMailboxCannotBeClaimedWithoutItsKey(t *testing.T) {

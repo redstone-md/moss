@@ -428,7 +428,8 @@ the adverts it has learned, and a newer advert replaces an older one. Sending
 and receiving need no consent. A relay without consent answers a packet with
 a refusal instead of forwarding it, and a relay forwards at most
 `onion_relay.max_bandwidth_kbps` KiB/s (256 by default, with one second of
-burst) for everyone together; beyond it it answers that it is over its limit.
+burst) for everyone together, mailbox registrations included; beyond it it
+answers that it is over its limit.
 
 ### `Moss_OpenOnionRoute`
 

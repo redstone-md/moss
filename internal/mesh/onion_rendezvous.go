@@ -242,11 +242,17 @@ func (n *Node) handleOnionMailbox(peer *peerConn, env gossip.Envelope) {
 		return
 	}
 	code := onionMailboxRefused
-	if n.onion.relayConfig().Enabled {
+	if n.onion.relayConfig().Enabled && n.onion.withinOwnerLimit(mailboxRegistrationSize(env)) {
 		n.onion.mailboxes.put(env.AdvertisedPeerID, &onionMailbox{owner: peer})
 		code = onionMailboxAccepted
 	}
 	n.sendOrEnqueue(peer, gossip.Envelope{Type: gossip.TypeOnionMailboxAck, RequestID: env.RequestID, Payload: []byte{code}})
+}
+
+// mailboxRegistrationSize is what a registration costs the relay's budget:
+// the fields it carries.
+func mailboxRegistrationSize(env gossip.Envelope) int {
+	return len(env.RequestID) + len(env.AdvertisedPeerID) + len(env.Signature)
 }
 
 func (n *Node) handleOnionMailboxAck(env gossip.Envelope) {

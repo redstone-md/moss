@@ -155,6 +155,15 @@ func (s *onionState) admit(hop onionHop, size int) (refusal byte, ok bool) {
 	return 0, true
 }
 
+// withinOwnerLimit takes size bytes from the owner's budget for onion
+// traffic and reports whether it had them.
+func (s *onionState) withinOwnerLimit(size int) bool {
+	s.mu.Lock()
+	owner := s.bucket
+	s.mu.Unlock()
+	return owner.Allow(size)
+}
+
 func (s *onionState) setTap(tap func(onionTapEvent)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

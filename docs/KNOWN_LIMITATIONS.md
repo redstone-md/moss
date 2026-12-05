@@ -170,6 +170,11 @@ seeing both ends. They are not a mixnet:
   sender can use it up for the rest. At a fast relay a pass only caps its
   route inside that limit and reserves nothing, so unpaid routes can use up
   what paid ones would need.
+- **Replies.** The limit counts forwarded packets and mailbox
+  registrations, not the replies a relay passes back. Each reply answers one
+  packet the relay admitted and charged, and is 292 bytes against the
+  packet's 2114; dropping one over the limit would turn a named hop failure
+  into a timeout at the sender.
 - **Fast relays.** A relay is fast only with a certificate of the
   authority the client pins, so the claim is the authority's, not the
   relay's. Revocation is expiry: a certificate stays good until the time it
