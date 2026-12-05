@@ -47,8 +47,10 @@ resolved them must keep resolving them.
   in its signed advert.
   `Moss_OpenOnionRendezvousRouteWithTokens` pays each relay of a rendezvous
   route one token in the route's probe; the relay spends it once, refuses a
-  replay (`refused the token`) and carries the route on a budget of its own
-  (`pass_kbps`) apart from its shared one, and is used only by relays that
+  replay (`refused the token`) and carries the route on a pass budget of its own
+  (`pass_kbps`) inside the owner's `max_bandwidth_kbps`, which caps all onion
+  forwarding; a relay with no room for a pass refuses before spending the
+  token. It is used only by relays that
   advertise the tokens' issuer. `Moss_OpenOnionFastRendezvous` waits at
   such a relay, drawn at random; without tokens fast adverts are ignored.
   A relay counts as fast only with a certificate from the fast relay

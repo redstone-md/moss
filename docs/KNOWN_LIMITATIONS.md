@@ -167,7 +167,9 @@ seeing both ends. They are not a mixnet:
 - **Size.** Payloads are capped at 1786 bytes over 2 relays and 1721 over 3;
   every packet is 2114 bytes on the wire whatever it carries.
 - **Fairness.** A relay's bandwidth limit is shared by all senders; one busy
-  sender can use it up for the rest.
+  sender can use it up for the rest. At a fast relay a pass only caps its
+  route inside that limit and reserves nothing, so unpaid routes can use up
+  what paid ones would need.
 - **Fast relays.** A relay is fast only with a certificate of the
   authority the client pins, so the claim is the authority's, not the
   relay's. Revocation is expiry: a certificate stays good until the time it

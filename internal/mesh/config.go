@@ -141,7 +141,9 @@ type Config struct {
 // node is an operator of its own.
 //
 // Fast, when set, makes the relay a fast relay: it advertises so and gives a
-// route that redeems a token of the pinned issuer a budget of its own.
+// route that redeems a token of the pinned issuer a pass of its own, inside
+// MaxBandwidthKBPS. A fast relay needs a MaxBandwidthKBPS above one pass's
+// budget, and its untokened routes share that same limit.
 type OnionRelayConfig struct {
 	Enabled          bool             `json:"enabled"`
 	MaxBandwidthKBPS int              `json:"max_bandwidth_kbps"`
@@ -154,8 +156,8 @@ type OnionRelayConfig struct {
 // public key in base64, encoded as the RFC's Issuer Public Key; IssuerName
 // names it in the token challenge, which has no redemption context and no
 // origin, so a client fetches tokens before it knows its route. A route that
-// spends a token here gets PassKBPS KiB/s (zero means the default) apart
-// from the relay's shared budget. SpentPath keeps spent tokens across
+// spends a token here gets PassKBPS KiB/s (zero means the default) of its
+// own, within the owner's MaxBandwidthKBPS for all onion traffic. SpentPath keeps spent tokens across
 // restarts; empty keeps them in memory only.
 //
 // Certificate, base64, is the fast relay authority's word that this node

@@ -103,7 +103,8 @@ func (e *OnionHopError) Error() string {
 //
 // Tokens, on a rendezvous route, holds one Privacy Pass token per relay in
 // route order: every relay must then be a fast relay, each spends its token
-// when the route opens and carries the route on a budget of its own.
+// when the route opens and carries the route on a pass of its own, inside
+// its owner's limit for all onion traffic.
 type OnionRouteOptions struct {
 	Hops              int
 	Relays            []string

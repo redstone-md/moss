@@ -604,8 +604,12 @@ token: `tokens` is the
 comma-separated hex of exactly `hops` tokens (2 when `hops` is 0) in route
 order. The probe carries each relay's token in that relay's layer with a
 random pass id; the relay verifies the token, spends it once, and carries
-every later packet naming that pass on `pass_kbps` (KiB/s, 1024 when zero)
-apart from its shared budget. A replayed token, one of another issuer, or a
+every later packet naming that pass on `pass_kbps` (KiB/s, 1024 when zero).
+The pass sits inside the relay owner's `max_bandwidth_kbps`, which caps all
+onion traffic the relay forwards, tokened or not; a fast relay needs it set
+above one pass. A relay whose owner limit is spent, or whose table of
+passes is full, fails the hop with `over its bandwidth limit` before it
+spends the token. A replayed token, one of another issuer, or a
 pass the relay no longer holds (idle for 2 minutes, or the relay restarted)
 fails the hop with the reason `refused the token`; the route then has to be
 reopened with fresh tokens or without any. Tokens are spent even when a
