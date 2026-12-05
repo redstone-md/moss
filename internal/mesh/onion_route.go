@@ -358,7 +358,7 @@ func onionExitSigned(target [32]byte, kind byte, data []byte) []byte {
 func (n *Node) sendOnionPacket(route *onionRoute, exit []byte, done chan error) error {
 	layers := make([]onion.Layer, 0, len(route.keys))
 	for i := range route.relays {
-		layers = append(layers, onion.Layer{Key: route.keys[i], Payload: route.hop(i, done != nil)})
+		layers = append(layers, onion.Layer{Key: route.keys[i], Payload: route.hop(i, done != nil).encode()})
 	}
 	layers = append(layers, onion.Layer{Key: route.keys[len(route.relays)], Payload: exit})
 	packet, circuit, err := onion.Seal(layers)
