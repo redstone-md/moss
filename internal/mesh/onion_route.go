@@ -234,6 +234,27 @@ func (n *Node) OnionRoute(target string) ([]string, bool) {
 	return slices.Clone(route.relays), true
 }
 
+// OnionRelayInfo names one relay of an open route and who runs it.
+type OnionRelayInfo struct {
+	ID       string `json:"id"`
+	Operator string `json:"operator"`
+}
+
+// OnionRouteRelays returns the relays of the open route to target, in order,
+// each with the operator its advert declares ("" for none).
+func (n *Node) OnionRouteRelays(target string) ([]OnionRelayInfo, bool) {
+	relays, ok := n.OnionRoute(target)
+	if !ok {
+		return nil, false
+	}
+	directory := n.onion.directory.snapshot()
+	infos := make([]OnionRelayInfo, len(relays))
+	for i, id := range relays {
+		infos[i] = OnionRelayInfo{ID: id, Operator: directory[id].Operator}
+	}
+	return infos, true
+}
+
 func (n *Node) buildOnionRoute(target string, opts OnionRouteOptions) (*onionRoute, error) {
 	directory := n.onion.directory.snapshot()
 	targetAdvert, ok := directory[target]

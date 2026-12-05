@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"math/rand/v2"
 	"slices"
 	"strings"
 	"time"
@@ -24,9 +23,6 @@ import (
 // mailbox, its relay and its key. The peer seals packets through its own
 // relay to that relay, whose layer names the mailbox; the relay passes them
 // down the registering session and never dials anyone for a mailbox.
-
-// onionMailboxHop opens a relay layer that names a mailbox instead of a node.
-const onionMailboxHop byte = 1
 
 // onionMailboxLimit bounds the mailboxes one relay holds for everyone.
 const onionMailboxLimit = 1024
@@ -211,18 +207,6 @@ func (n *Node) rendezvousRelays(avoid *rendezvousAddress, distinct bool, fastIss
 	fast := slices.DeleteFunc(slices.Clone(ordered), func(id string) bool { return !isFast(id) })
 	shuffleIDs(fast)
 	return slices.Concat(fast, slices.DeleteFunc(ordered, isFast))
-}
-
-func shuffleIDs(ids []string) {
-	rand.Shuffle(len(ids), func(i, j int) { ids[i], ids[j] = ids[j], ids[i] })
-}
-
-// operatorIn names who runs id by its advert, or id itself when unknown.
-func operatorIn(directory map[string]onionAdvert, id string) string {
-	if advert, ok := directory[id]; ok {
-		return advert.operatorOf()
-	}
-	return onionAdvert{peerID: id}.operatorOf()
 }
 
 // registerMailbox asks rendezvous's relay to hold its mailbox and waits for

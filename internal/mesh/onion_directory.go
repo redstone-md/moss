@@ -4,6 +4,9 @@ import (
 	"crypto/ed25519"
 	"encoding/binary"
 	"encoding/hex"
+	"fmt"
+	"math/rand/v2"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -213,4 +216,48 @@ func (n *Node) announceOnionAdvert() {
 	advert := n.signOnionAdvert(n.onion.relayConfig())
 	n.onion.setLocalAdvert(advert)
 	n.broadcastToAll(advert.envelope(), "")
+}
+
+// pickMiddleRelays draws count consenting relays that are neither this node
+// nor one of taken, with distinct set of no operator already on the route or
+// drawn before, and with fastIssuer set only fast relays for its tokens.
+func (n *Node) pickMiddleRelays(directory map[string]onionAdvert, count int, taken []string, distinct bool, fastIssuer []byte) ([]string, error) {
+	if count == 0 {
+		return nil, nil
+	}
+	operators := map[string]bool{}
+	for _, id := range taken {
+		operators[operatorIn(directory, id)] = true
+	}
+	var candidates []string
+	for id, advert := range directory {
+		if advert.Relay && (fastIssuer == nil || advert.fastFor(fastIssuer)) && id != n.localPeerID() && !slices.Contains(taken, id) {
+			candidates = append(candidates, id)
+		}
+	}
+	shuffleIDs(candidates)
+	var picked []string
+	for _, id := range candidates {
+		operator := directory[id].operatorOf()
+		if distinct && operators[operator] {
+			continue
+		}
+		operators[operator] = true
+		if picked = append(picked, id); len(picked) == count {
+			return picked, nil
+		}
+	}
+	return nil, fmt.Errorf("%w: %d more consenting relays needed, %d qualify", ErrOnionNoRoute, count, len(picked))
+}
+
+func shuffleIDs(ids []string) {
+	rand.Shuffle(len(ids), func(i, j int) { ids[i], ids[j] = ids[j], ids[i] })
+}
+
+// operatorIn names who runs id by its advert, or id itself when unknown.
+func operatorIn(directory map[string]onionAdvert, id string) string {
+	if advert, ok := directory[id]; ok {
+		return advert.operatorOf()
+	}
+	return onionAdvert{peerID: id}.operatorOf()
 }
