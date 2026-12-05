@@ -113,6 +113,10 @@ type Config struct {
 	// OnionRelay is the owner's consent to relay others' onion traffic, off
 	// when omitted. See OnionRelayConfig.
 	OnionRelay *OnionRelayConfig `json:"onion_relay,omitempty"`
+	// OnionFastAuthority pins the key, base64 Ed25519, that certifies fast
+	// relays: a relay counts as fast only with that key's certificate.
+	// Empty trusts no fast relay; a malformed key fails NewNode.
+	OnionFastAuthority string `json:"onion_fast_authority,omitempty"`
 
 	IdentityPath string `json:"identity_path,omitempty"`
 }
@@ -256,6 +260,7 @@ func (c Config) toMeshConfig() mesh.Config {
 	if c.OnionRelay != nil {
 		base.OnionRelay = *c.OnionRelay
 	}
+	base.OnionFastAuthority = c.OnionFastAuthority
 	if c.IdentityPath != "" {
 		base.PeerCachePath = filepath.Join(filepath.Dir(c.IdentityPath), "peers.json")
 	}

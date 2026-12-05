@@ -647,7 +647,7 @@ DistinctOperators}, timeout)` (with `DistinctOperators`, named or picked,
 no two relays and the target share an operator), `OpenOnionRendezvous`,
 `OpenOnionRendezvousRoute`, `CloseOnionRendezvous`, `SendOnion`,
 `CloseOnionRoute`, `OnionRoute`, `OnionRouteRelays`, `SetOnionRelay`,
-`OnionRelay` and `Config.OnionRelay`; failures are `*OnionHopError` (with
+`OnionRelay`, `Config.OnionRelay` and `Config.OnionFastAuthority`; failures are `*OnionHopError` (with
 `Hop`, `Relays` and `Reason`), `ErrOnionNoRoute`, `ErrOnionTimeout`,
 `ErrOnionNotOpen`, `ErrOnionPayloadTooLarge` and `ErrOnionAddressInvalid`. Older libraries lack these
 symbols.
