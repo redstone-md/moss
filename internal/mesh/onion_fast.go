@@ -124,10 +124,11 @@ func tokensIssuer(tokens [][]byte) []byte {
 }
 
 // fastFor reports whether the advert is a consenting relay that redeems
-// tokens of the issuer keyID names. A relay can claim any issuer, so the
-// claim only steers clients holding that issuer's tokens.
+// tokens of the issuer keyID names, by a certificate of the pinned
+// authority that has not expired. Without one a relay is plain, whatever
+// it claims.
 func (a onionAdvert) fastFor(keyID []byte) bool {
-	return a.relay && len(keyID) > 0 && bytes.Equal(a.fastIssuer, keyID)
+	return a.relay && len(keyID) > 0 && bytes.Equal(a.fastIssuer, keyID) && time.Now().Before(a.fastUntil)
 }
 
 // fastIssuerOf is the issuer a consenting relay's advert names, nil for
@@ -176,9 +177,11 @@ func (r *onionRoute) hop(i int, probe bool) []byte {
 }
 
 // fastRelay is a fast relay's redemption state: the pinned issuer, the
-// tokens spent here, and the passes they bought.
+// authority's certificate it advertises, the tokens spent here, and the
+// passes they bought.
 type fastRelay struct {
 	issuer *privacypass.Issuer
+	cert   []byte
 	spent  *privacypass.SpentSet
 	rate   int
 
@@ -203,6 +206,10 @@ func newFastRelay(config *FastRelayConfig) (*fastRelay, error) {
 	if err != nil {
 		return nil, err
 	}
+	cert, err := parseFastCertificate(config.Certificate)
+	if err != nil {
+		return nil, err
+	}
 	spent, err := privacypass.OpenSpentSet(config.SpentPath)
 	if err != nil {
 		return nil, err
@@ -211,7 +218,7 @@ func newFastRelay(config *FastRelayConfig) (*fastRelay, error) {
 	if kbps <= 0 {
 		kbps = defaultFastPassKBPS
 	}
-	return &fastRelay{issuer: issuer, spent: spent, rate: kbps * 1024, passes: make(map[[passSize]byte]*fastPass)}, nil
+	return &fastRelay{issuer: issuer, cert: cert, spent: spent, rate: kbps * 1024, passes: make(map[[passSize]byte]*fastPass)}, nil
 }
 
 // redeem spends token and opens pass on it.

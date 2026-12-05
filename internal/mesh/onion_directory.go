@@ -20,16 +20,22 @@ const onionAdvertSnapshotCap = 24
 
 // onionAdvert is a peer's signed statement of its onion role: the key senders
 // seal its layer for, whether its owner consents to relay, which token
-// issuer it redeems as a fast relay, who operates it, and when it said so. It travels as its own gossip.TypeOnionAdvert envelope,
-// apart from peer announcements, and carries no address.
+// issuer it redeems as a fast relay and the certificate saying so, who
+// operates it, and when it said so. It travels as its own
+// gossip.TypeOnionAdvert envelope, apart from peer announcements, and
+// carries no address.
 type onionAdvert struct {
 	peerID string
 	key    []byte
 	relay  bool
 	// fastIssuer is the key id of the token issuer a fast relay redeems,
-	// nil for any other relay. A client trusts it only for tokens of that
-	// same key, the one it pins.
+	// nil for any other relay, and fastCert the authority's certificate of
+	// it. A client trusts the claim only for tokens of that same key, and
+	// only until fastUntil, which it reads from the certificate under the
+	// authority it pins; nodes pass both on untouched.
 	fastIssuer []byte
+	fastCert   []byte
+	fastUntil  time.Time
 	operator   string
 	issued     uint64
 	signature  []byte
@@ -38,9 +44,9 @@ type onionAdvert struct {
 // onionOperatorLimit bounds the operator name an advert may carry.
 const onionOperatorLimit = 64
 
-func onionAdvertPayload(peerID string, key []byte, relay bool, fastIssuer []byte, operator string, issued uint64) []byte {
+func onionAdvertPayload(peerID string, key []byte, relay bool, fastIssuer, fastCert []byte, operator string, issued uint64) []byte {
 	payload := make([]byte, 0, 128)
-	payload = append(payload, "moss-onion-advert/v3\x00"...)
+	payload = append(payload, "moss-onion-advert/v4\x00"...)
 	payload = append(payload, peerID...)
 	payload = append(payload, 0)
 	payload = append(payload, key...)
@@ -48,6 +54,8 @@ func onionAdvertPayload(peerID string, key []byte, relay bool, fastIssuer []byte
 	payload = strconv.AppendBool(payload, relay)
 	payload = append(payload, 0)
 	payload = hex.AppendEncode(payload, fastIssuer)
+	payload = append(payload, 0)
+	payload = hex.AppendEncode(payload, fastCert)
 	payload = append(payload, 0)
 	payload = append(payload, operator...)
 	payload = append(payload, 0)
@@ -70,6 +78,7 @@ func (a onionAdvert) envelope() gossip.Envelope {
 		AdvertisedOnionKey:        a.key,
 		AdvertisedOnionRelay:      a.relay,
 		AdvertisedOnionFastIssuer: a.fastIssuer,
+		AdvertisedOnionFastCert:   a.fastCert,
 		AdvertisedOnionOperator:   a.operator,
 		Sequence:                  a.issued,
 		Signature:                 a.signature,
@@ -79,14 +88,14 @@ func (a onionAdvert) envelope() gossip.Envelope {
 // onionAdvertFromEnvelope returns the advert env carries when its signature
 // by the advertised peer checks out.
 func onionAdvertFromEnvelope(env gossip.Envelope) (onionAdvert, bool) {
-	if !onion.ValidPublic(env.AdvertisedOnionKey) || len(env.AdvertisedOnionOperator) > onionOperatorLimit {
+	if !onion.ValidPublic(env.AdvertisedOnionKey) || len(env.AdvertisedOnionOperator) > onionOperatorLimit || len(env.AdvertisedOnionFastCert) > fastCertSize {
 		return onionAdvert{}, false
 	}
 	publicKey, err := hex.DecodeString(env.AdvertisedPeerID)
 	if err != nil {
 		return onionAdvert{}, false
 	}
-	payload := onionAdvertPayload(env.AdvertisedPeerID, env.AdvertisedOnionKey, env.AdvertisedOnionRelay, env.AdvertisedOnionFastIssuer, env.AdvertisedOnionOperator, env.Sequence)
+	payload := onionAdvertPayload(env.AdvertisedPeerID, env.AdvertisedOnionKey, env.AdvertisedOnionRelay, env.AdvertisedOnionFastIssuer, env.AdvertisedOnionFastCert, env.AdvertisedOnionOperator, env.Sequence)
 	if !mcrypto.Verify(publicKey, payload, env.Signature) {
 		return onionAdvert{}, false
 	}
@@ -95,6 +104,7 @@ func onionAdvertFromEnvelope(env gossip.Envelope) (onionAdvert, bool) {
 		key:        append([]byte(nil), env.AdvertisedOnionKey...),
 		relay:      env.AdvertisedOnionRelay,
 		fastIssuer: fastIssuerOf(env),
+		fastCert:   append([]byte(nil), env.AdvertisedOnionFastCert...),
 		operator:   env.AdvertisedOnionOperator,
 		issued:     env.Sequence,
 		signature:  append([]byte(nil), env.Signature...),
@@ -166,13 +176,21 @@ func (n *Node) signOnionAdvert(relay OnionRelayConfig) onionAdvert {
 		operator:   relay.Operator,
 		issued:     uint64(time.Now().UnixNano()),
 	}
-	advert.signature = n.identity.Sign(onionAdvertPayload(advert.peerID, advert.key, advert.relay, advert.fastIssuer, advert.operator, advert.issued))
+	if advert.fastIssuer != nil {
+		advert.fastCert = n.onion.fast.cert
+	}
+	advert.signature = n.identity.Sign(onionAdvertPayload(advert.peerID, advert.key, advert.relay, advert.fastIssuer, advert.fastCert, advert.operator, advert.issued))
 	return advert
 }
 
-// handleOnionAdvert learns a peer's advert and passes it on when it is news.
+// handleOnionAdvert learns a peer's advert, with how long the authority
+// this node pins vouches for its fast claim, and passes it on when it is
+// news.
 func (n *Node) handleOnionAdvert(peer *peerConn, env gossip.Envelope) {
 	advert, ok := onionAdvertFromEnvelope(env)
+	if ok {
+		advert.fastUntil = fastCertifiedUntil(n.onion.fastAuthority, advert)
+	}
 	if !ok || advert.peerID == n.localPeerID() || !n.onion.directory.learn(advert) {
 		return
 	}

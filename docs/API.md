@@ -568,8 +568,26 @@ carries) in its signed onion advert:
 "onion_relay": {"enabled": true, "fast": {
   "issuer_key": "<base64 Issuer Public Key, RFC 9578 §8.2.2>",
   "issuer_name": "<issuer name in the token challenge>",
-  "pass_kbps": 1024, "spent_path": "/var/lib/moss/spent-tokens"}}
+  "pass_kbps": 1024, "spent_path": "/var/lib/moss/spent-tokens",
+  "certificate": "<base64 certificate from the fast relay authority>"}}
 ```
+
+Clients do not take a relay's word for it. They pin the fast relay
+authority, an Ed25519 key the token issuer holds apart from its token key
+(which signs any blinded message, so it would sign anyone a certificate):
+
+```json
+"onion_fast_authority": "<base64 of the raw 32-byte Ed25519 public key>"
+```
+
+and count a relay as fast only while its advert carries that authority's
+certificate for it. The certificate is `expires || signature`: `expires`
+in Unix seconds as 8 bytes big endian, and the Ed25519 signature over
+`"moss-fast-relay-cert/v1\0" || relay node id (32 bytes) || issuer key id
+(32 bytes) || expires`. A relay without one, with one for another node,
+another issuer key or by another key, or an expired one, is a plain relay
+to every client; a client that pins no authority trusts no fast relay.
+Nodes flood the certificate with the advert whether or not they pin.
 
 Tokens answer a challenge with that issuer name, no redemption context and
 no origin, so a client fetches them before it knows its route.

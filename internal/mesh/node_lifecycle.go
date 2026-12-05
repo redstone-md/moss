@@ -143,7 +143,7 @@ func NewNodeWithIdentity(meshID string, psk []byte, cfg Config, identity *mcrypt
 	// Ed25519 signatures are deterministic, so signing a fixed label yields a
 	// stable secret only this identity can produce: the onion key follows the
 	// identity without being stored on its own.
-	node.onion, err = newOnionState(identity.Sign([]byte("moss/onion-key-seed/v1")), cfg.OnionRelay)
+	node.onion, err = newOnionState(identity.Sign([]byte("moss/onion-key-seed/v1")), cfg.OnionRelay, cfg.OnionFastAuthority)
 	if err != nil {
 		return nil, err
 	}
