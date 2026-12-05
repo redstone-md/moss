@@ -568,7 +568,7 @@ carries) in its signed onion advert:
 "onion_relay": {"enabled": true, "fast": {
   "issuer_key": "<base64 Issuer Public Key, RFC 9578 §8.2.2>",
   "issuer_name": "<issuer name in the token challenge>",
-  "pass_kbps": 640, "spent_path": "/var/lib/moss/spent-tokens"}}
+  "pass_kbps": 1024, "spent_path": "/var/lib/moss/spent-tokens"}}
 ```
 
 Tokens answer a challenge with that issuer name, no redemption context and
@@ -586,7 +586,7 @@ token: `tokens` is the
 comma-separated hex of exactly `hops` tokens (2 when `hops` is 0) in route
 order. The probe carries each relay's token in that relay's layer with a
 random pass id; the relay verifies the token, spends it once, and carries
-every later packet naming that pass on `pass_kbps` (KiB/s, 640 when zero)
+every later packet naming that pass on `pass_kbps` (KiB/s, 1024 when zero)
 apart from its shared budget. A replayed token, one of another issuer, or a
 pass the relay no longer holds (idle for 2 minutes, or the relay restarted)
 fails the hop with the reason `refused the token`; the route then has to be

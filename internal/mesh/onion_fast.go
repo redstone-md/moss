@@ -31,8 +31,8 @@ const (
 
 // defaultFastPassKBPS is the budget of one tokened route at a fast relay:
 // one direction of a call with full video, every packet costing a whole
-// Sphinx packet.
-const defaultFastPassKBPS = 640
+// Sphinx packet: about 3 Mbit/s of media in 1200-byte packets.
+const defaultFastPassKBPS = 1024
 
 // A fast relay keeps at most fastPassLimit passes, and forgets one that
 // carried nothing for fastPassIdle; a route whose pass is gone is refused

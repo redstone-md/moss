@@ -183,9 +183,9 @@ func TestATokenedRouteCarriesFullVideoThatTheSharedBudgetRefuses(t *testing.T) {
 	}
 }
 
-// fullVideoPacketsPerSecond is what Mosh paces a tokened call to: 600 kB/s
+// fullVideoPacketsPerSecond is what Mosh paces a tokened call to: 900 kB/s
 // of 2114-byte Sphinx packets.
-const fullVideoPacketsPerSecond = 600_000 / onionWireSize
+const fullVideoPacketsPerSecond = 900_000 / onionWireSize
 
 // sendAtFullVideoRate paces packets over the caller's route for span and
 // answers how many it sent, or 0 when a relay broke the route meanwhile.
