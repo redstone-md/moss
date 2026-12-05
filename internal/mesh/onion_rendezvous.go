@@ -191,7 +191,7 @@ func (n *Node) rendezvousRelays(avoid *rendezvousAddress, distinct bool, fastIss
 	var first, connected, others []string
 	for id, advert := range directory {
 		switch {
-		case !advert.relay || id == n.localPeerID():
+		case !advert.Relay || id == n.localPeerID():
 		case avoid != nil && (id == avoid.relay || (distinct && advert.operatorOf() == avoidOperator)):
 		case id == guard:
 			first = append(first, id)

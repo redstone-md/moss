@@ -256,9 +256,9 @@ func (n *Node) buildOnionRoute(target string, opts OnionRouteOptions) (*onionRou
 		if !ok {
 			return nil, fmt.Errorf("%w: no onion key known for relay %s", ErrOnionNoRoute, shortPeerID(relay))
 		}
-		route.keys = append(route.keys, advert.key)
+		route.keys = append(route.keys, advert.Key)
 	}
-	route.keys = append(route.keys, targetAdvert.key)
+	route.keys = append(route.keys, targetAdvert.Key)
 	return route, nil
 }
 
@@ -287,7 +287,7 @@ func (n *Node) pickOnionRelays(target string, opts OnionRouteOptions, directory 
 	}
 	var connected, others []string
 	for id, advert := range directory {
-		if !advert.relay || id == target || id == n.localPeerID() {
+		if !advert.Relay || id == target || id == n.localPeerID() {
 			continue
 		}
 		if n.directPeerConnected(id) {

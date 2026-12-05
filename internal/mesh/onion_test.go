@@ -211,7 +211,7 @@ func TestOnionRelayThatWithdrawsConsentIsNoLongerPicked(t *testing.T) {
 
 	hops[1].SetOnionRelay(OnionRelayConfig{})
 	deadline := time.Now().Add(10 * time.Second)
-	for sender.onion.directory.snapshot()[onionID(hops[1])].relay && time.Now().Before(deadline) {
+	for sender.onion.directory.snapshot()[onionID(hops[1])].Relay && time.Now().Before(deadline) {
 		time.Sleep(25 * time.Millisecond)
 	}
 	sender.handleOnionAdvert(nil, consenting)

@@ -1,6 +1,7 @@
 package mesh
 
 import (
+	"crypto/ed25519"
 	"encoding/binary"
 	"encoding/hex"
 	"strconv"
@@ -18,78 +19,71 @@ const onionDirectoryLimit = 4096
 // onionAdvertSnapshotCap bounds the adverts handed to a new peer at once.
 const onionAdvertSnapshotCap = 24
 
-// onionAdvert is a peer's signed statement of its onion role: the key senders
-// seal its layer for, whether its owner consents to relay, which token
-// issuer it redeems as a fast relay and the certificate saying so, who
-// operates it, and when it said so. It travels as its own
+// onionAdvert is a peer's signed statement of its onion role, the
+// gossip.OnionAdvert it floods: the key senders seal its layer for, whether
+// its owner consents to relay, which token issuer it redeems as a fast relay
+// and the certificate saying so, and who operates it. It travels as its own
 // gossip.TypeOnionAdvert envelope, apart from peer announcements, and
 // carries no address.
 type onionAdvert struct {
-	peerID string
-	key    []byte
-	relay  bool
-	// fastIssuer is the key id of the token issuer a fast relay redeems,
-	// nil for any other relay, and fastCert the authority's certificate of
-	// it. A client trusts the claim only for tokens of that same key, and
-	// only until fastUntil, which it reads from the certificate under the
-	// authority it pins; nodes pass both on untouched.
-	fastIssuer []byte
-	fastCert   []byte
-	fastUntil  time.Time
-	operator   string
-	issued     uint64
-	signature  []byte
+	gossip.OnionAdvert
+	peerID    string
+	issued    uint64
+	signature []byte
+	// fastUntil is how long the authority this node pins vouches for the
+	// advert's fast claim, zero when it does not. A client trusts the claim
+	// only for tokens of the issuer the advert names; nodes pass the
+	// certificate on untouched.
+	fastUntil time.Time
 }
 
 // onionOperatorLimit bounds the operator name an advert may carry.
 const onionOperatorLimit = 64
 
-func onionAdvertPayload(peerID string, key []byte, relay bool, fastIssuer, fastCert []byte, operator string, issued uint64) []byte {
+// signedPayload is what the advertised peer signs: every field of its role
+// under the v5 label, then the issue time.
+func (a onionAdvert) signedPayload() []byte {
 	payload := make([]byte, 0, 128)
 	payload = append(payload, "moss-onion-advert/v5\x00"...)
-	payload = append(payload, peerID...)
+	payload = append(payload, a.peerID...)
 	payload = append(payload, 0)
-	payload = append(payload, key...)
+	payload = append(payload, a.Key...)
 	payload = append(payload, 0)
-	payload = strconv.AppendBool(payload, relay)
+	payload = strconv.AppendBool(payload, a.Relay)
 	payload = append(payload, 0)
-	payload = hex.AppendEncode(payload, fastIssuer)
+	payload = hex.AppendEncode(payload, a.FastIssuer)
 	payload = append(payload, 0)
-	payload = hex.AppendEncode(payload, fastCert)
+	payload = hex.AppendEncode(payload, a.FastCert)
 	payload = append(payload, 0)
-	payload = append(payload, operator...)
+	payload = append(payload, a.Operator...)
 	payload = append(payload, 0)
-	return binary.BigEndian.AppendUint64(payload, issued)
+	return binary.BigEndian.AppendUint64(payload, a.issued)
 }
 
 // operatorOf names who runs the advertised node: its declared operator, or
 // the node itself when it declares none.
 func (a onionAdvert) operatorOf() string {
-	if a.operator == "" {
+	if a.Operator == "" {
 		return "node:" + a.peerID
 	}
-	return a.operator
+	return a.Operator
 }
 
 func (a onionAdvert) envelope() gossip.Envelope {
+	role := a.OnionAdvert
 	return gossip.Envelope{
 		Type:             gossip.TypeOnionAdvert,
 		AdvertisedPeerID: a.peerID,
-		OnionAdvert: &gossip.OnionAdvert{
-			Key:        a.key,
-			Relay:      a.relay,
-			FastIssuer: a.fastIssuer,
-			FastCert:   a.fastCert,
-			Operator:   a.operator,
-		},
-		Sequence:  a.issued,
-		Signature: a.signature,
+		OnionAdvert:      &role,
+		Sequence:         a.issued,
+		Signature:        a.signature,
 	}
 }
 
 // onionAdvertFromEnvelope returns the advert env carries when its signature
-// by the advertised peer checks out.
-func onionAdvertFromEnvelope(env gossip.Envelope) (onionAdvert, bool) {
+// by the advertised peer checks out, with how long authority vouches for
+// its fast claim.
+func onionAdvertFromEnvelope(env gossip.Envelope, authority ed25519.PublicKey) (onionAdvert, bool) {
 	role := env.OnionAdvert
 	if role == nil || !onion.ValidPublic(role.Key) || len(role.Operator) > onionOperatorLimit || len(role.FastCert) > fastCertSize {
 		return onionAdvert{}, false
@@ -98,20 +92,13 @@ func onionAdvertFromEnvelope(env gossip.Envelope) (onionAdvert, bool) {
 	if err != nil {
 		return onionAdvert{}, false
 	}
-	payload := onionAdvertPayload(env.AdvertisedPeerID, role.Key, role.Relay, role.FastIssuer, role.FastCert, role.Operator, env.Sequence)
-	if !mcrypto.Verify(publicKey, payload, env.Signature) {
+	advert := onionAdvert{OnionAdvert: *role, peerID: env.AdvertisedPeerID, issued: env.Sequence, signature: env.Signature}
+	if !mcrypto.Verify(publicKey, advert.signedPayload(), advert.signature) {
 		return onionAdvert{}, false
 	}
-	return onionAdvert{
-		peerID:     env.AdvertisedPeerID,
-		key:        append([]byte(nil), role.Key...),
-		relay:      role.Relay,
-		fastIssuer: fastIssuerOf(role),
-		fastCert:   append([]byte(nil), role.FastCert...),
-		operator:   role.Operator,
-		issued:     env.Sequence,
-		signature:  append([]byte(nil), env.Signature...),
-	}, true
+	advert.FastIssuer = fastIssuerOf(role)
+	advert.fastUntil = fastCertifiedUntil(authority, advert)
+	return advert, true
 }
 
 // onionDirectory holds the freshest advert per peer, oldest learned first
@@ -172,28 +159,25 @@ func (d *onionDirectory) newest(limit int) []onionAdvert {
 // operator, issued now. A relay is fast only while its owner consents.
 func (n *Node) signOnionAdvert(relay OnionRelayConfig) onionAdvert {
 	advert := onionAdvert{
-		peerID:     n.localPeerID(),
-		key:        n.onion.key.Public(),
-		relay:      relay.Enabled,
-		fastIssuer: n.onion.fastIssuer(relay),
-		operator:   relay.Operator,
-		issued:     uint64(time.Now().UnixNano()),
+		OnionAdvert: gossip.OnionAdvert{
+			Key:        n.onion.key.Public(),
+			Relay:      relay.Enabled,
+			FastIssuer: n.onion.fastIssuer(relay),
+			Operator:   relay.Operator,
+		},
+		peerID: n.localPeerID(),
+		issued: uint64(time.Now().UnixNano()),
 	}
-	if advert.fastIssuer != nil {
-		advert.fastCert = n.onion.fast.cert
+	if advert.FastIssuer != nil {
+		advert.FastCert = n.onion.fast.cert
 	}
-	advert.signature = n.identity.Sign(onionAdvertPayload(advert.peerID, advert.key, advert.relay, advert.fastIssuer, advert.fastCert, advert.operator, advert.issued))
+	advert.signature = n.identity.Sign(advert.signedPayload())
 	return advert
 }
 
-// handleOnionAdvert learns a peer's advert, with how long the authority
-// this node pins vouches for its fast claim, and passes it on when it is
-// news.
+// handleOnionAdvert learns a peer's advert and passes it on when it is news.
 func (n *Node) handleOnionAdvert(peer *peerConn, env gossip.Envelope) {
-	advert, ok := onionAdvertFromEnvelope(env)
-	if ok {
-		advert.fastUntil = fastCertifiedUntil(n.onion.fastAuthority, advert)
-	}
+	advert, ok := onionAdvertFromEnvelope(env, n.onion.fastAuthority)
 	if !ok || advert.peerID == n.localPeerID() || !n.onion.directory.learn(advert) {
 		return
 	}

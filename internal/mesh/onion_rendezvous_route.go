@@ -75,7 +75,7 @@ func (n *Node) buildRendezvousRoute(local *onionRendezvous, remote rendezvousAdd
 		if !ok {
 			return nil, fmt.Errorf("%w: no onion key known for relay %s", ErrOnionNoRoute, shortPeerID(relay))
 		}
-		route.keys = append(route.keys, advert.key)
+		route.keys = append(route.keys, advert.Key)
 	}
 	route.keys = append(route.keys, remote.key)
 	return route, nil
@@ -94,7 +94,7 @@ func (n *Node) pickMiddleRelays(directory map[string]onionAdvert, count int, tak
 	}
 	var candidates []string
 	for id, advert := range directory {
-		if advert.relay && (fastIssuer == nil || advert.fastFor(fastIssuer)) && id != n.localPeerID() && !slices.Contains(taken, id) {
+		if advert.Relay && (fastIssuer == nil || advert.fastFor(fastIssuer)) && id != n.localPeerID() && !slices.Contains(taken, id) {
 			candidates = append(candidates, id)
 		}
 	}
@@ -129,7 +129,7 @@ func (n *Node) OnionRouteRelays(target string) ([]OnionRelayInfo, bool) {
 	directory := n.onion.directory.snapshot()
 	infos := make([]OnionRelayInfo, len(relays))
 	for i, id := range relays {
-		infos[i] = OnionRelayInfo{ID: id, Operator: directory[id].operator}
+		infos[i] = OnionRelayInfo{ID: id, Operator: directory[id].Operator}
 	}
 	return infos, true
 }

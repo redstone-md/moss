@@ -148,7 +148,7 @@ func assertCannotLocate(t *testing.T, r rendezvousNet, learner, hidden *Node, ad
 		}
 	}
 	for _, advert := range r.outsider.onion.directory.snapshot() {
-		if bytes.Equal(advert.key, parsed.key) {
+		if bytes.Equal(advert.Key, parsed.key) {
 			t.Fatalf("the rendezvous key is advertised by node %s", advert.peerID[:8])
 		}
 	}
@@ -306,7 +306,7 @@ func TestAMailboxNeverOpensWithTheNodeKey(t *testing.T) {
 		route := &onionRoute{
 			target:  parsed.mailbox,
 			relays:  []string{onionID(r.middle), parsed.relay},
-			keys:    [][]byte{directory[onionID(r.middle)].key, directory[parsed.relay].key, key},
+			keys:    [][]byte{directory[onionID(r.middle)].Key, directory[parsed.relay].Key, key},
 			mailbox: true,
 		}
 		exit := append([]byte{onionKindProbe}, r.outsider.identity.PublicKeyBytes()...)

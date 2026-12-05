@@ -128,7 +128,7 @@ func tokensIssuer(tokens [][]byte) []byte {
 // authority that has not expired. Without one a relay is plain, whatever
 // it claims.
 func (a onionAdvert) fastFor(keyID []byte) bool {
-	return a.relay && len(keyID) > 0 && bytes.Equal(a.fastIssuer, keyID) && time.Now().Before(a.fastUntil)
+	return a.Relay && len(keyID) > 0 && bytes.Equal(a.FastIssuer, keyID) && time.Now().Before(a.fastUntil)
 }
 
 // fastIssuerOf is the issuer a consenting relay's advert names, nil for
