@@ -135,15 +135,23 @@ func (s *onionState) relayConfig() OnionRelayConfig {
 	return s.relay
 }
 
-// admitForward reports whether the owner's consent and budget allow
-// forwarding size more bytes right now.
-func (s *onionState) admitForward(size int) (consented, withinLimit bool) {
+// admit decides whether this relay passes size more bytes on for hop: its
+// owner must consent, and the budget that pays for the hop must allow it,
+// the route's own pass at a fast relay and the shared budget otherwise. A
+// refusal comes with the reply code that answers the previous hop.
+func (s *onionState) admit(hop onionHop, size int) (refusal byte, ok bool) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if !s.relay.Enabled {
-		return false, false
+	consented, shared := s.relay.Enabled, s.bucket
+	s.mu.Unlock()
+	switch {
+	case !consented:
+		return onionReplyRefused, false
+	case hop.fast:
+		return s.fast.admit(hop, size)
+	case !shared.Allow(size):
+		return onionReplyOverLimit, false
 	}
-	return true, s.bucket.Allow(size)
+	return 0, true
 }
 
 func (s *onionState) setTap(tap func(onionTapEvent)) {

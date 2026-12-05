@@ -12,7 +12,6 @@ import (
 
 	"github.com/redstone-md/moss/internal/gossip"
 	"github.com/redstone-md/moss/internal/nat"
-	"github.com/redstone-md/moss/internal/onion"
 	"github.com/redstone-md/moss/internal/privacypass"
 )
 
@@ -184,26 +183,18 @@ func (f *fastRelay) charge(pass [passSize]byte, size int) (known, withinLimit bo
 	return true, open.bucket.Allow(size)
 }
 
-// admitFastForward checks a fast hop: the owner's consent, the token in a
-// probe, and the pass's own budget, which the relay's shared budget never
-// pays for. It answers the previous hop when it refuses.
-func (n *Node) admitFastForward(prev *peerConn, prevLeg string, hop onionHop, peeled onion.Peeled) bool {
-	fast := n.onion.fast
-	code := onionReplyTokenRefused
-	switch {
-	case !n.onion.relayConfig().Enabled:
-		code = onionReplyRefused
-	case fast == nil:
-	case hop.token != nil && !fast.redeem(hop.pass, hop.token):
-	default:
-		known, withinLimit := fast.charge(hop.pass, len(peeled.Next))
-		if known && withinLimit {
-			return true
-		}
-		if known {
-			code = onionReplyOverLimit
-		}
+// admit spends the token a probe carries on hop's pass, then charges the
+// pass for size bytes. A relay that is not fast refuses every fast hop.
+func (f *fastRelay) admit(hop onionHop, size int) (refusal byte, ok bool) {
+	if f == nil || (hop.token != nil && !f.redeem(hop.pass, hop.token)) {
+		return onionReplyTokenRefused, false
 	}
-	n.replyOnion(prev, prevLeg, peeled.Return, code)
-	return false
+	known, withinLimit := f.charge(hop.pass, size)
+	switch {
+	case !known:
+		return onionReplyTokenRefused, false
+	case !withinLimit:
+		return onionReplyOverLimit, false
+	}
+	return 0, true
 }

@@ -56,21 +56,17 @@ func (n *Node) handleOnionPacket(peer *peerConn, env gossip.Envelope) {
 	if !ok {
 		return
 	}
-	var admitted bool
-	if hop.fast {
-		admitted = n.admitFastForward(peer, env.RequestID, hop, peeled)
-	} else {
-		admitted = n.admitOnionForward(peer, env.RequestID, peeled)
+	if refusal, ok := n.onion.admit(hop, len(peeled.Next)); !ok {
+		n.replyOnion(peer, env.RequestID, peeled.Return, refusal)
+		return
 	}
-	switch {
-	case !admitted:
-	case hop.mailbox:
-		n.forwardToMailbox(peer, env, hex.EncodeToString(hop.next[:]), peeled)
-	default:
-		next := hex.EncodeToString(hop.next[:])
-		n.tapOnion(peer.id, next, env, peeled)
-		n.forwardOnion(peer, env.RequestID, next, peeled)
+	next := hex.EncodeToString(hop.next[:])
+	if hop.mailbox {
+		n.forwardToMailbox(peer, env, next, peeled)
+		return
 	}
+	n.tapOnion(peer.id, next, env, peeled)
+	n.forwardOnion(peer, env.RequestID, next, peeled)
 }
 
 // handleMailboxPacket opens a packet a relay passed down for one of this
@@ -129,21 +125,6 @@ func (n *Node) deliverOnionExit(peer *peerConn, leg, target string, peeled onion
 			n.countInbound("__packet_dispatch_dropped__")
 		}
 	}
-}
-
-// admitOnionForward checks the owner's consent and budget for passing a
-// peeled packet on, answering the previous hop when they refuse.
-func (n *Node) admitOnionForward(prev *peerConn, prevLeg string, peeled onion.Peeled) bool {
-	consented, withinLimit := n.onion.admitForward(len(peeled.Next))
-	switch {
-	case !consented:
-		n.replyOnion(prev, prevLeg, peeled.Return, onionReplyRefused)
-	case !withinLimit:
-		n.replyOnion(prev, prevLeg, peeled.Return, onionReplyOverLimit)
-	default:
-		return true
-	}
-	return false
 }
 
 // forwardToMailbox passes an admitted packet down the session that
