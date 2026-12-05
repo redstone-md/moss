@@ -302,7 +302,7 @@ func (n *Node) pickOnionRelays(target string, opts OnionRouteOptions, directory 
 	shuffleIDs(connected)
 	shuffleIDs(others)
 	first := slices.Concat(connected, others)[:1]
-	rest, err := n.pickMiddleRelays(directory, hops-1, []string{first[0], target}, opts.DistinctOperators, false)
+	rest, err := n.pickMiddleRelays(directory, hops-1, []string{first[0], target}, opts.DistinctOperators, nil)
 	if err != nil {
 		return nil, err
 	}

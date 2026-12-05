@@ -90,10 +90,10 @@ func TestFFIRendezvousRouteIsOpenedByAddressAndKeptByMailbox(t *testing.T) {
 		t.Fatalf("a runtime consent change dropped the operator: %+v", first.OnionRelay())
 	}
 
-	if _, code := openOnionRendezvous(relay, "not an address", false, time.Second); code != mesh.MOSS_ERR_CONFIG_INVALID {
+	if _, code := openOnionRendezvous(relay, mesh.OnionRendezvousOptions{Avoid: "not an address"}, time.Second); code != mesh.MOSS_ERR_CONFIG_INVALID {
 		t.Fatalf("a malformed avoid address returned %d", code)
 	}
-	if _, code := openOnionRendezvous(relay, "", false, time.Second); code != mesh.MOSS_ERR_ONION_NO_ROUTE {
+	if _, code := openOnionRendezvous(relay, mesh.OnionRendezvousOptions{}, time.Second); code != mesh.MOSS_ERR_ONION_NO_ROUTE {
 		t.Fatalf("a rendezvous with no other relay known returned %d", code)
 	}
 	key, err := onion.DeriveKey([]byte("someone else's rendezvous"))

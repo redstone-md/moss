@@ -151,9 +151,15 @@ func TestAFastRelayTakesATokenOnceAndRefusesItsReplay(t *testing.T) {
 }
 
 func TestATokenOfAnotherIssuerOpensNoFastRoute(t *testing.T) {
-	f := newFastNet(t, newFastIssuer(t))
-	forged := newFastIssuer(t).tokens(t, 2)
-	assertTokenRefusedAt(t, f.callerRoute(forged), 1)
+	pinned := newFastIssuer(t)
+	f := newFastNet(t, pinned)
+	if err := f.callerRoute(newFastIssuer(t).tokens(t, 2)); !errors.Is(err, ErrOnionNoRoute) {
+		t.Fatalf("another issuer's tokens were sent to relays that do not redeem them: %v", err)
+	}
+	// A token naming the pinned issuer but signed with another key gets as
+	// far as the first relay, which refuses it.
+	forger := &fastIssuer{key: newFastIssuer(t).key, encoded: pinned.encoded}
+	assertTokenRefusedAt(t, f.callerRoute(forger.tokens(t, 2)), 1)
 }
 
 func TestATokenedRouteCarriesFullVideoThatTheSharedBudgetRefuses(t *testing.T) {
@@ -202,7 +208,12 @@ func sendAtFullVideoRate(t *testing.T, f fastNet, span time.Duration) int {
 	return sent
 }
 
-func TestARendezvousWaitsAtAFastRelayFirst(t *testing.T) {
+func (f *fastIssuer) keyID() []byte {
+	id := sha256.Sum256(f.encoded)
+	return id[:]
+}
+
+func TestATokenHoldersRendezvousWaitsAtAFastRelay(t *testing.T) {
 	issuer := newFastIssuer(t)
 	o := newOnionNet(t)
 	plain := o.start(onionNodeSpec{relay: true})
@@ -210,14 +221,60 @@ func TestARendezvousWaitsAtAFastRelayFirst(t *testing.T) {
 	end := o.start(onionNodeSpec{maxPeers: 2, links: []*Node{plain, fast}})
 	waitForOnionKeys(t, end, plain, fast)
 	for range 3 {
-		address, err := end.OpenOnionRendezvous(OnionRendezvousOptions{}, 10*time.Second)
+		address, err := end.OpenOnionRendezvous(OnionRendezvousOptions{FastIssuer: issuer.keyID()}, 10*time.Second)
 		if err != nil {
 			t.Fatalf("OpenOnionRendezvous: %v", err)
 		}
 		parsed, _ := parseRendezvousAddress(address)
 		if parsed.relay != onionID(fast) {
-			t.Fatal("the rendezvous waits at a plain relay while a fast one is known")
+			t.Fatal("a token holder's rendezvous waits at a plain relay while a fast one is known")
 		}
 		end.CloseOnionRendezvous(address)
+	}
+}
+
+// firstRelays draws end's rendezvous candidates draws times and counts how
+// often each relay came first.
+func firstRelays(end *Node, fastIssuer []byte, draws int) map[string]int {
+	first := map[string]int{}
+	for range draws {
+		if candidates := end.rendezvousRelays(nil, false, fastIssuer); len(candidates) > 0 {
+			first[candidates[0]]++
+		}
+	}
+	return first
+}
+
+func TestAFastAdvertForAnotherIssuerGetsNoPreference(t *testing.T) {
+	pinned, rogue := newFastIssuer(t), newFastIssuer(t)
+	o := newOnionNet(t)
+	plain := o.start(onionNodeSpec{relay: true})
+	claimed := o.start(onionNodeSpec{relay: true, fast: rogue.config(), links: []*Node{plain}})
+	end := o.start(onionNodeSpec{maxPeers: 2, links: []*Node{plain, claimed}})
+	waitForOnionKeys(t, end, plain, claimed)
+
+	first := firstRelays(end, pinned.keyID(), 64)
+	if first[onionID(plain)] == 0 || first[onionID(claimed)] == 0 {
+		t.Fatalf("a relay fast for an issuer the client does not pin was preferred: %v", first)
+	}
+	local := &onionRendezvous{address: rendezvousAddress{relay: onionID(claimed)}}
+	tokens := [][]byte{pinned.token(t), pinned.token(t)}
+	_, err := end.buildRendezvousRoute(local, rendezvousAddress{relay: onionID(plain)}, OnionRouteOptions{Tokens: tokens})
+	if !errors.Is(err, ErrOnionNoRoute) {
+		t.Fatalf("tokens were routed through a relay that does not redeem them: %v", err)
+	}
+}
+
+func TestATokenlessRendezvousIgnoresFastAdverts(t *testing.T) {
+	issuer := newFastIssuer(t)
+	o := newOnionNet(t)
+	plain := o.start(onionNodeSpec{relay: true})
+	fast := o.start(onionNodeSpec{relay: true, fast: issuer.config(), links: []*Node{plain}})
+	end := o.start(onionNodeSpec{maxPeers: 2, links: []*Node{plain, fast}})
+	waitForOnionKeys(t, end, plain, fast)
+
+	first := firstRelays(end, nil, 64)
+	if first[onionID(plain)] == 0 || first[onionID(fast)] == 0 {
+		t.Fatalf("a call without tokens does not draw evenly among relays: %v", first)
 	}
 }

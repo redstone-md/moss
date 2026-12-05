@@ -93,6 +93,21 @@ func ChallengeDigest(issuerName string, redemptionContext []byte, originInfo str
 	return sha256.Sum256(challenge.Bytes())
 }
 
+// KeyID is SHA-256 of the issuer's encoded key: what its tokens carry, and
+// what a fast relay advertises it redeems.
+func (i *Issuer) KeyID() []byte {
+	return i.keyID[:]
+}
+
+// TokenKeyID is the issuer key id token carries, or nil when it is no
+// token of this type.
+func TokenKeyID(token []byte) []byte {
+	if len(token) != TokenSize || binary.BigEndian.Uint16(token) != TokenType {
+		return nil
+	}
+	return token[2+nonceSize+digestSize : inputSize]
+}
+
 // Verify checks token against the pinned issuer and challenge and returns
 // its nonce, which names it in a spent set.
 func (i *Issuer) Verify(token []byte) ([nonceSize]byte, error) {

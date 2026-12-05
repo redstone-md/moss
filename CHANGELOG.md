@@ -43,12 +43,15 @@ resolved them must keep resolving them.
 
 ### Changed
 - **Fast relays.** A consenting relay can pin a Privacy Pass issuer
-  (`onion_relay.fast`, RFC 9578 token type 2) and advertise itself as fast.
+  (`onion_relay.fast`, RFC 9578 token type 2) and name that issuer's key id
+  in its signed advert.
   `Moss_OpenOnionRendezvousRouteWithTokens` pays each relay of a rendezvous
   route one token in the route's probe; the relay spends it once, refuses a
   replay (`refused the token`) and carries the route on a budget of its own
-  (`pass_kbps`) apart from its shared one. Rendezvous wait at fast relays
-  first. The onion advert label is now v3.
+  (`pass_kbps`) apart from its shared one, and is used only by relays that
+  advertise the tokens' issuer. `Moss_OpenOnionFastRendezvous` waits at
+  such a relay, drawn at random; without tokens fast adverts are ignored.
+  The onion advert label is now v3.
 - **Masq (the peer-to-peer uTLS Chrome masquerade) is now on by default —
   opt-out, not opt-in.** `mesh.DefaultConfig()` returns
   `MasqConfig{Enabled: true, CoverSNI: "en.wikipedia.org"}`, so every direct

@@ -560,8 +560,9 @@ with the session.
 
 A fast relay is a consenting relay that sells capacity for Privacy Pass
 tokens (RFC 9576, token type 2 of RFC 9578: blind RSA, so the relay cannot
-tell whose token it holds). It pins one issuer in its config and says it is
-fast in its signed onion advert:
+tell whose token it holds). It pins one issuer in its config and names
+that issuer's key id (SHA-256 of its encoded key, the id every token
+carries) in its signed onion advert:
 
 ```json
 "onion_relay": {"enabled": true, "fast": {
@@ -580,7 +581,8 @@ int32_t Moss_OpenOnionRendezvousRouteWithTokens(MossHandle handle,
 ```
 
 It opens a rendezvous route like `Moss_OpenOnionRendezvousRoute`, through
-fast relays only, and pays each relay with one token: `tokens` is the
+relays that advertise the tokens' issuer only, and pays each relay with one
+token: `tokens` is the
 comma-separated hex of exactly `hops` tokens (2 when `hops` is 0) in route
 order. The probe carries each relay's token in that relay's layer with a
 random pass id; the relay verifies the token, spends it once, and carries
@@ -592,8 +594,17 @@ reopened with fresh tokens or without any. Tokens are spent even when a
 later hop fails. Payloads over a fast route are capped by
 `MaxOnionFastPayload`: 1750 bytes over 2 relays, 1667 over 3.
 
-A rendezvous waits at a fast relay when one is known, so the other end can
-pay for a route that ends there. Spent tokens are kept in `spent_path` when
+```c
+char* Moss_OpenOnionFastRendezvous(MossHandle handle, const char* avoid,
+    int32_t distinct_operators, const char* fast_issuer, int32_t timeout_ms);
+```
+
+A caller holding tokens opens its rendezvous with `fast_issuer`, the hex
+key id its tokens carry (and that it pinned when it fetched them): it waits
+at a relay advertising that issuer when one is known, drawn at random among
+those, so the other end can pay for a route that ends there. A relay's
+claim counts only for that issuer; `Moss_OpenOnionRendezvous`, and with it
+every caller without tokens, gives fast relays no preference. Spent tokens are kept in `spent_path` when
 set, so a restart refuses them too; without it they live in memory.
 
 ### `Moss_SetOnionRelay`

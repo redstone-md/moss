@@ -54,6 +54,11 @@ var ErrOnionAddressInvalid = errors.New("onion rendezvous address is malformed")
 type OnionRendezvousOptions struct {
 	Avoid             string
 	DistinctOperators bool
+	// FastIssuer is the issuer key id of the tokens the caller holds: the
+	// rendezvous then waits at a relay that advertises it redeems them,
+	// drawn at random among those, so a paid route can end there. Without
+	// it, fast relays get no preference.
+	FastIssuer []byte
 }
 
 // rendezvousAddress is what one end of a rendezvous tells the other:
@@ -143,7 +148,7 @@ func (n *Node) openOnionRendezvous(opts OnionRendezvousOptions, timeout time.Dur
 		}
 		avoid = &parsed
 	}
-	candidates := n.rendezvousRelays(avoid, opts.DistinctOperators)
+	candidates := n.rendezvousRelays(avoid, opts.DistinctOperators, opts.FastIssuer)
 	if len(candidates) == 0 {
 		return "", fmt.Errorf("%w: no consenting relay to wait at", ErrOnionNoRoute)
 	}
@@ -172,43 +177,40 @@ func (n *Node) CloseOnionRendezvous(address string) {
 	}
 }
 
-// rendezvousRelays lists consenting relays to wait at, best first: fast
-// relays before the rest, so a route the other end pays tokens for can end
-// here; within each, the sticky guard, then connected relays, then the
-// others, each group shuffled.
-func (n *Node) rendezvousRelays(avoid *rendezvousAddress, distinct bool) []string {
+// rendezvousRelays lists consenting relays to wait at, best first: the
+// sticky guard, then connected relays, then the rest, each group shuffled.
+// With fastIssuer, relays that advertise they redeem its tokens come first,
+// shuffled among themselves; a relay's fast claim changes nothing else.
+func (n *Node) rendezvousRelays(avoid *rendezvousAddress, distinct bool, fastIssuer []byte) []string {
 	directory := n.onion.directory.snapshot()
 	avoidOperator := ""
 	if avoid != nil && distinct {
 		avoidOperator = operatorIn(directory, avoid.relay)
 	}
 	guard := n.onion.currentGuard()
-	// groups[0] are fast relays, groups[1] the rest; each holds the guard,
-	// connected relays and others.
-	var groups [2][3][]string
+	var first, connected, others []string
 	for id, advert := range directory {
-		tier := 1
-		if advert.fast {
-			tier = 0
-		}
 		switch {
 		case !advert.relay || id == n.localPeerID():
 		case avoid != nil && (id == avoid.relay || (distinct && advert.operatorOf() == avoidOperator)):
 		case id == guard:
-			groups[tier][0] = append(groups[tier][0], id)
+			first = append(first, id)
 		case n.directPeerConnected(id):
-			groups[tier][1] = append(groups[tier][1], id)
+			connected = append(connected, id)
 		default:
-			groups[tier][2] = append(groups[tier][2], id)
+			others = append(others, id)
 		}
 	}
-	var ordered []string
-	for _, tier := range groups {
-		shuffleIDs(tier[1])
-		shuffleIDs(tier[2])
-		ordered = slices.Concat(ordered, tier[0], tier[1], tier[2])
+	shuffleIDs(connected)
+	shuffleIDs(others)
+	ordered := slices.Concat(first, connected, others)
+	if fastIssuer == nil {
+		return ordered
 	}
-	return ordered
+	isFast := func(id string) bool { return directory[id].fastFor(fastIssuer) }
+	fast := slices.DeleteFunc(slices.Clone(ordered), func(id string) bool { return !isFast(id) })
+	shuffleIDs(fast)
+	return slices.Concat(fast, slices.DeleteFunc(ordered, isFast))
 }
 
 func shuffleIDs(ids []string) {

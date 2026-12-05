@@ -1,13 +1,16 @@
 package mesh
 
 import (
+	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"sync"
 	"time"
 
+	"github.com/redstone-md/moss/internal/gossip"
 	"github.com/redstone-md/moss/internal/nat"
 	"github.com/redstone-md/moss/internal/onion"
 	"github.com/redstone-md/moss/internal/privacypass"
@@ -92,17 +95,57 @@ func newFastRoute(tokens [][]byte) (*fastRoute, error) {
 }
 
 // fastRouteThrough prepares a route over relays that spends tokens, one per
-// relay in order, when every relay advertises itself as fast.
+// relay in order, when every relay advertises it redeems the tokens' issuer.
 func fastRouteThrough(directory map[string]onionAdvert, relays []string, tokens [][]byte) (*fastRoute, error) {
 	if len(tokens) != len(relays) {
 		return nil, fmt.Errorf("%w: %d tokens for %d relays", ErrOnionNoRoute, len(tokens), len(relays))
 	}
-	for _, relay := range relays {
-		if !directory[relay].fast {
-			return nil, fmt.Errorf("%w: relay %s is not a fast relay", ErrOnionNoRoute, shortPeerID(relay))
+	for i, relay := range relays {
+		if !directory[relay].fastFor(privacypass.TokenKeyID(tokens[i])) {
+			return nil, fmt.Errorf("%w: relay %s is no fast relay for these tokens", ErrOnionNoRoute, shortPeerID(relay))
 		}
 	}
 	return newFastRoute(tokens)
+}
+
+// tokensIssuer is the issuer key id every one of tokens carries, or nil
+// when they are none or name different issuers.
+func tokensIssuer(tokens [][]byte) []byte {
+	if len(tokens) == 0 {
+		return nil
+	}
+	issuer := privacypass.TokenKeyID(tokens[0])
+	for _, token := range tokens[1:] {
+		if !bytes.Equal(privacypass.TokenKeyID(token), issuer) {
+			return nil
+		}
+	}
+	return issuer
+}
+
+// fastFor reports whether the advert is a consenting relay that redeems
+// tokens of the issuer keyID names. A relay can claim any issuer, so the
+// claim only steers clients holding that issuer's tokens.
+func (a onionAdvert) fastFor(keyID []byte) bool {
+	return a.relay && len(keyID) > 0 && bytes.Equal(a.fastIssuer, keyID)
+}
+
+// fastIssuerOf is the issuer a consenting relay's advert names, nil for
+// none or a malformed one.
+func fastIssuerOf(env gossip.Envelope) []byte {
+	if !env.AdvertisedOnionRelay || len(env.AdvertisedOnionFastIssuer) != sha256.Size {
+		return nil
+	}
+	return append([]byte(nil), env.AdvertisedOnionFastIssuer...)
+}
+
+// fastIssuer is the issuer this node advertises it redeems: set only on a
+// fast relay whose owner consents to relay.
+func (s *onionState) fastIssuer(relay OnionRelayConfig) []byte {
+	if !relay.Enabled || s.fast == nil {
+		return nil
+	}
+	return s.fast.issuer.KeyID()
 }
 
 // hop is the layer relay i reads: the next hop, and on a fast route the
