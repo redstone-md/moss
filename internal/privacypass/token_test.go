@@ -60,6 +60,32 @@ func TestTheRFCVectorTokenVerifiesAndATamperedOneDoesNot(t *testing.T) {
 	}
 }
 
+// A token the Mosh client finalized verifies against the challenge a fast
+// relay pins: both build it from the issuer name alone.
+func TestATokenMoshCoreFinalizedVerifiesAtAFastRelay(t *testing.T) {
+	raw, err := os.ReadFile("testdata/mosh-core-token.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		PKI        string `json:"pkI"`
+		IssuerName string `json:"issuer_name"`
+		Token      string `json:"token"`
+	}
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	key, _ := hex.DecodeString(fixture.PKI)
+	token, _ := hex.DecodeString(fixture.Token)
+	issuer, err := NewIssuer(key, fixture.IssuerName)
+	if err != nil {
+		t.Fatalf("NewIssuer: %v", err)
+	}
+	if _, err := issuer.Verify(token); err != nil {
+		t.Fatalf("mosh-core's token does not verify: %v", err)
+	}
+}
+
 func TestAKeyThatIsNotAnRSASSAPSSKeyIsRefused(t *testing.T) {
 	key, _, _ := loadVector(t)
 	if _, err := NewIssuer(key[:len(key)-1], "issuer.example"); err == nil {
