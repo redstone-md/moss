@@ -174,8 +174,8 @@ func (n *Node) CloseOnionRendezvous(address string) {
 }
 
 // rendezvousRelays lists consenting relays to wait at, best first: the
-// sticky guard, then connected relays, then the rest, each group shuffled.
-// With fastIssuer, relays that advertise they redeem its tokens come first,
+// sticky guard, then the rest as consentingRelays orders them. With
+// fastIssuer, relays that advertise they redeem its tokens come first,
 // shuffled among themselves; a relay's fast claim changes nothing else.
 func (n *Node) rendezvousRelays(avoid *rendezvousAddress, distinct bool, fastIssuer []byte) []string {
 	directory := n.onion.directory.snapshot()
@@ -183,23 +183,12 @@ func (n *Node) rendezvousRelays(avoid *rendezvousAddress, distinct bool, fastIss
 	if avoid != nil && distinct {
 		avoidOperator = operatorIn(directory, avoid.relay)
 	}
-	guard := n.onion.currentGuard()
-	var first, connected, others []string
-	for id, advert := range directory {
-		switch {
-		case !advert.Relay || id == n.localPeerID():
-		case avoid != nil && (id == avoid.relay || (distinct && advert.operatorOf() == avoidOperator)):
-		case id == guard:
-			first = append(first, id)
-		case n.directPeerConnected(id):
-			connected = append(connected, id)
-		default:
-			others = append(others, id)
-		}
+	ordered := n.consentingRelays(directory, func(id string, advert onionAdvert) bool {
+		return avoid != nil && (id == avoid.relay || (distinct && advert.operatorOf() == avoidOperator))
+	})
+	if guard := n.onion.currentGuard(); slices.Contains(ordered, guard) {
+		ordered = slices.Concat([]string{guard}, slices.DeleteFunc(ordered, func(id string) bool { return id == guard }))
 	}
-	shuffleIDs(connected)
-	shuffleIDs(others)
-	ordered := slices.Concat(first, connected, others)
 	if fastIssuer == nil {
 		return ordered
 	}

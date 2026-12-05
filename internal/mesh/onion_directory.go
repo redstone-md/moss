@@ -218,6 +218,26 @@ func (n *Node) announceOnionAdvert() {
 	n.broadcastToAll(advert.envelope(), "")
 }
 
+// consentingRelays lists the consenting relays in directory other than
+// this node and those skip names, relays this node holds a session with
+// first, each group shuffled: such a relay learns nothing new from this
+// node's address.
+func (n *Node) consentingRelays(directory map[string]onionAdvert, skip func(id string, advert onionAdvert) bool) []string {
+	var connected, others []string
+	for id, advert := range directory {
+		switch {
+		case !advert.Relay || id == n.localPeerID() || skip(id, advert):
+		case n.directPeerConnected(id):
+			connected = append(connected, id)
+		default:
+			others = append(others, id)
+		}
+	}
+	shuffleIDs(connected)
+	shuffleIDs(others)
+	return slices.Concat(connected, others)
+}
+
 // pickMiddleRelays draws count consenting relays that are neither this node
 // nor one of taken, with distinct set of no operator already on the route or
 // drawn before, and with fastIssuer set only fast relays for its tokens.

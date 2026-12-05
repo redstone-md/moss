@@ -271,7 +271,13 @@ func (n *Node) buildOnionRoute(target string, opts OnionRouteOptions) (*onionRou
 	if err := n.checkOnionRelays(target, relays); err != nil {
 		return nil, err
 	}
-	route := &onionRoute{target: target, relays: relays}
+	return newOnionRoute(directory, target, relays, targetAdvert.Key)
+}
+
+// newOnionRoute is a route to target through relays, sealed for the onion
+// key directory holds for each relay and for targetKey last.
+func newOnionRoute(directory map[string]onionAdvert, target string, relays []string, targetKey []byte) (*onionRoute, error) {
+	route := &onionRoute{target: target, relays: relays, keys: make([][]byte, 0, len(relays)+1)}
 	for _, relay := range relays {
 		advert, ok := directory[relay]
 		if !ok {
@@ -279,13 +285,29 @@ func (n *Node) buildOnionRoute(target string, opts OnionRouteOptions) (*onionRou
 		}
 		route.keys = append(route.keys, advert.Key)
 	}
-	route.keys = append(route.keys, targetAdvert.Key)
+	route.keys = append(route.keys, targetKey)
 	return route, nil
 }
 
+// relayCount is how many relays opts asks for: Hops, DefaultOnionRelays
+// when zero.
+func (o OnionRouteOptions) relayCount() (int, error) {
+	if o.Hops == 0 {
+		return DefaultOnionRelays, nil
+	}
+	return o.Hops, checkRelayCount(o.Hops)
+}
+
+func checkRelayCount(count int) error {
+	if count < MinOnionRelays || count > MaxOnionRelays {
+		return fmt.Errorf("%w: a route has %d to %d relays, not %d", ErrOnionNoRoute, MinOnionRelays, MaxOnionRelays, count)
+	}
+	return nil
+}
+
 func (n *Node) checkOnionRelays(target string, relays []string) error {
-	if len(relays) < MinOnionRelays || len(relays) > MaxOnionRelays {
-		return fmt.Errorf("%w: a route has %d to %d relays, not %d", ErrOnionNoRoute, MinOnionRelays, MaxOnionRelays, len(relays))
+	if err := checkRelayCount(len(relays)); err != nil {
+		return err
 	}
 	seen := map[string]bool{n.localPeerID(): true, target: true}
 	for _, relay := range relays {
@@ -297,37 +319,25 @@ func (n *Node) checkOnionRelays(target string, relays []string) error {
 	return nil
 }
 
-// pickOnionRelays draws opts.Hops consenting relays at random. The first is
-// a relay this node is already connected to when there is one, so the
+// pickOnionRelays draws the relays opts asks for at random. The first is a
+// relay this node is already connected to when there is one, so the
 // sender's address is shown to as few relays as possible; the rest are drawn
 // from all other consenting relays alike.
 func (n *Node) pickOnionRelays(target string, opts OnionRouteOptions, directory map[string]onionAdvert) ([]string, error) {
-	hops := opts.Hops
-	if hops == 0 {
-		hops = DefaultOnionRelays
-	}
-	var connected, others []string
-	for id, advert := range directory {
-		if !advert.Relay || id == target || id == n.localPeerID() {
-			continue
-		}
-		if n.directPeerConnected(id) {
-			connected = append(connected, id)
-		} else {
-			others = append(others, id)
-		}
-	}
-	if len(connected)+len(others) < hops {
-		return nil, fmt.Errorf("%w: %d consenting relays known, %d needed", ErrOnionNoRoute, len(connected)+len(others), hops)
-	}
-	shuffleIDs(connected)
-	shuffleIDs(others)
-	first := slices.Concat(connected, others)[:1]
-	rest, err := n.pickMiddleRelays(directory, hops-1, []string{first[0], target}, opts.DistinctOperators, nil)
+	hops, err := opts.relayCount()
 	if err != nil {
 		return nil, err
 	}
-	return append(first, rest...), nil
+	candidates := n.consentingRelays(directory, func(id string, _ onionAdvert) bool { return id == target })
+	if len(candidates) < hops {
+		return nil, fmt.Errorf("%w: %d consenting relays known, %d needed", ErrOnionNoRoute, len(candidates), hops)
+	}
+	first := candidates[0]
+	rest, err := n.pickMiddleRelays(directory, hops-1, []string{first, target}, opts.DistinctOperators, nil)
+	if err != nil {
+		return nil, err
+	}
+	return append([]string{first}, rest...), nil
 }
 
 // onionExit builds the payload route's target opens, signed for it by this

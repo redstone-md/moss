@@ -39,14 +39,11 @@ func (n *Node) openOnionRendezvousRoute(local, remote string, opts OnionRouteOpt
 }
 
 func (n *Node) buildRendezvousRoute(local *onionRendezvous, remote rendezvousAddress, opts OnionRouteOptions) (*onionRoute, error) {
-	hops := opts.Hops
-	if hops == 0 {
-		hops = DefaultOnionRelays
+	hops, err := opts.relayCount()
+	if err != nil {
+		return nil, err
 	}
 	ends := []string{local.address.relay, remote.relay}
-	if hops < MinOnionRelays || hops > MaxOnionRelays {
-		return nil, fmt.Errorf("%w: a route has %d to %d relays, not %d", ErrOnionNoRoute, MinOnionRelays, MaxOnionRelays, hops)
-	}
 	if ends[0] == ends[1] || ends[1] == n.localPeerID() {
 		return nil, fmt.Errorf("%w: both ends wait at relay %s", ErrOnionNoRoute, shortPeerID(ends[1]))
 	}
@@ -54,9 +51,8 @@ func (n *Node) buildRendezvousRoute(local *onionRendezvous, remote rendezvousAdd
 	if opts.DistinctOperators && operatorIn(directory, ends[0]) == operatorIn(directory, ends[1]) {
 		return nil, fmt.Errorf("%w: both ends wait at relays of one operator", ErrOnionNoRoute)
 	}
-	fast := len(opts.Tokens) > 0
 	issuer := tokensIssuer(opts.Tokens)
-	if fast && issuer == nil {
+	if len(opts.Tokens) > 0 && issuer == nil {
 		return nil, fmt.Errorf("%w: the tokens name no one issuer", ErrOnionNoRoute)
 	}
 	middle, err := n.pickMiddleRelays(directory, hops-2, ends, opts.DistinctOperators, issuer)
@@ -64,19 +60,16 @@ func (n *Node) buildRendezvousRoute(local *onionRendezvous, remote rendezvousAdd
 		return nil, err
 	}
 	relays := slices.Concat(ends[:1], middle, ends[1:])
-	route := &onionRoute{target: remote.mailbox, relays: relays, signer: local.signer, mailbox: true}
-	if fast {
-		if route.fast, err = fastRouteThrough(directory, relays, opts.Tokens); err != nil {
+	var fast *fastRoute
+	if issuer != nil {
+		if fast, err = fastRouteThrough(directory, relays, opts.Tokens); err != nil {
 			return nil, err
 		}
 	}
-	for _, relay := range relays {
-		advert, ok := directory[relay]
-		if !ok {
-			return nil, fmt.Errorf("%w: no onion key known for relay %s", ErrOnionNoRoute, shortPeerID(relay))
-		}
-		route.keys = append(route.keys, advert.Key)
+	route, err := newOnionRoute(directory, remote.mailbox, relays, remote.key)
+	if err != nil {
+		return nil, err
 	}
-	route.keys = append(route.keys, remote.key)
+	route.signer, route.mailbox, route.fast = local.signer, true, fast
 	return route, nil
 }
