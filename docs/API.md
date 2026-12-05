@@ -557,6 +557,11 @@ under it. The payload limit is one byte below a route to a node id.
 `Moss_CloseOnionRendezvous` forgets a mailbox; its relay drops the entry
 with the session.
 
+`distinct_operators` is `0` or `1`; any other value, a malformed
+`fast_issuer` or `tokens` (below) is refused with `MOSS_ERR_CONFIG_INVALID`,
+or `NULL` from the calls that return an address, with the reason in
+`Moss_LastError`.
+
 ### Fast relays
 
 A fast relay is a consenting relay that sells capacity for Privacy Pass

@@ -15,7 +15,7 @@ import (
 // under local's mailbox id. The route is kept under remote's mailbox id for
 // SendOnion, OnionRoute and CloseOnionRoute.
 func (n *Node) OpenOnionRendezvousRoute(local, remote string, opts OnionRouteOptions, timeout time.Duration) error {
-	return n.noteOnionError(n.openOnionRendezvousRoute(local, remote, opts, timeout))
+	return n.NoteError(n.openOnionRendezvousRoute(local, remote, opts, timeout))
 }
 
 func (n *Node) openOnionRendezvousRoute(local, remote string, opts OnionRouteOptions, timeout time.Duration) error {

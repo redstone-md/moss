@@ -47,6 +47,9 @@ var (
 	ErrOnionNotOpen         = mesh.ErrOnionNotOpen
 	ErrOnionTimeout         = mesh.ErrOnionTimeout
 	ErrOnionPayloadTooLarge = mesh.ErrOnionPayloadTooLarge
+	// ErrOnionOptionInvalid means an option is malformed or does not apply
+	// to the route or rendezvous being opened.
+	ErrOnionOptionInvalid = mesh.ErrOnionOptionInvalid
 )
 
 // MaxOnionPayload is the largest SendOnion payload over relays relays.

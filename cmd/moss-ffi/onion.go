@@ -7,9 +7,11 @@ typedef int64_t MossHandle;
 import "C"
 
 import (
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -86,12 +88,8 @@ func Moss_OnionRoute(handle C.MossHandle, peerID *C.char) *C.char {
 //
 //export Moss_OpenOnionRendezvous
 func Moss_OpenOnionRendezvous(handle C.MossHandle, avoid *C.char, distinctOperators C.int32_t, timeoutMS C.int32_t) *C.char {
-	opts := mesh.OnionRendezvousOptions{Avoid: cString(avoid), DistinctOperators: distinctOperators == 1}
-	address, code := openOnionRendezvous(int64(handle), opts, time.Duration(timeoutMS)*time.Millisecond)
-	if code != mesh.MOSS_OK {
-		return nil
-	}
-	return C.CString(address)
+	address, _ := openOnionRendezvous(int64(handle), cString(avoid), int32(distinctOperators), nil, time.Duration(timeoutMS)*time.Millisecond)
+	return heapStringOrNull(address)
 }
 
 // Moss_OpenOnionFastRendezvous is Moss_OpenOnionRendezvous for a caller
@@ -101,13 +99,15 @@ func Moss_OpenOnionRendezvous(handle C.MossHandle, avoid *C.char, distinctOperat
 //
 //export Moss_OpenOnionFastRendezvous
 func Moss_OpenOnionFastRendezvous(handle C.MossHandle, avoid *C.char, distinctOperators C.int32_t, fastIssuer *C.char, timeoutMS C.int32_t) *C.char {
-	issuer, err := hex.DecodeString(cString(fastIssuer))
-	if err != nil || len(issuer) == 0 {
-		return nil
-	}
-	opts := mesh.OnionRendezvousOptions{Avoid: cString(avoid), DistinctOperators: distinctOperators == 1, FastIssuer: issuer}
-	address, code := openOnionRendezvous(int64(handle), opts, time.Duration(timeoutMS)*time.Millisecond)
-	if code != mesh.MOSS_OK {
+	issuer := cString(fastIssuer)
+	address, _ := openOnionRendezvous(int64(handle), cString(avoid), int32(distinctOperators), &issuer, time.Duration(timeoutMS)*time.Millisecond)
+	return heapStringOrNull(address)
+}
+
+// heapStringOrNull hands a host address as a string it frees with
+// Moss_Free, or NULL for none.
+func heapStringOrNull(address string) *C.char {
+	if address == "" {
 		return nil
 	}
 	return C.CString(address)
@@ -141,8 +141,7 @@ func Moss_OpenOnionRendezvousRoute(handle C.MossHandle, local, remote *C.char, h
 	if local == nil || remote == nil {
 		return C.int32_t(mesh.MOSS_ERR_CONFIG_INVALID)
 	}
-	opts := mesh.OnionRouteOptions{Hops: int(hops), DistinctOperators: distinctOperators == 1}
-	return C.int32_t(openOnionRendezvousRoute(int64(handle), C.GoString(local), C.GoString(remote), opts, time.Duration(timeoutMS)*time.Millisecond))
+	return C.int32_t(openOnionRendezvousRoute(int64(handle), C.GoString(local), C.GoString(remote), int32(hops), int32(distinctOperators), nil, time.Duration(timeoutMS)*time.Millisecond))
 }
 
 // Moss_OpenOnionRendezvousRouteWithTokens is Moss_OpenOnionRendezvousRoute
@@ -150,22 +149,18 @@ func Moss_OpenOnionRendezvousRoute(handle C.MossHandle, local, remote *C.char, h
 // Privacy Pass token: tokens is the comma-separated hex of exactly hops
 // tokens (2 when hops is 0). Each relay spends its token when the route
 // opens and then carries it on a pass budget of its own, inside the relay
-// owner's limit for all onion traffic; a relay that refuses
-// its token fails the open with MOSS_ERR_ONION_HOP_FAILED and a
-// Moss_LastError naming that relay. Tokens are spent even when a later hop
-// fails, so a retry takes fresh ones.
+// owner's limit for all onion traffic; a relay that refuses its token fails
+// the open with MOSS_ERR_ONION_HOP_FAILED and a Moss_LastError naming that
+// relay. Tokens are spent even when a later hop fails, so a retry takes
+// fresh ones.
 //
 //export Moss_OpenOnionRendezvousRouteWithTokens
 func Moss_OpenOnionRendezvousRouteWithTokens(handle C.MossHandle, local, remote *C.char, hops, distinctOperators C.int32_t, tokens *C.char, timeoutMS C.int32_t) C.int32_t {
 	if local == nil || remote == nil || tokens == nil {
 		return C.int32_t(mesh.MOSS_ERR_CONFIG_INVALID)
 	}
-	paid, ok := decodeTokens(C.GoString(tokens))
-	if !ok {
-		return C.int32_t(mesh.MOSS_ERR_CONFIG_INVALID)
-	}
-	opts := mesh.OnionRouteOptions{Hops: int(hops), DistinctOperators: distinctOperators == 1, Tokens: paid}
-	return C.int32_t(openOnionRendezvousRoute(int64(handle), C.GoString(local), C.GoString(remote), opts, time.Duration(timeoutMS)*time.Millisecond))
+	paid := C.GoString(tokens)
+	return C.int32_t(openOnionRendezvousRoute(int64(handle), C.GoString(local), C.GoString(remote), int32(hops), int32(distinctOperators), &paid, time.Duration(timeoutMS)*time.Millisecond))
 }
 
 // decodeTokens reads comma-separated hex tokens.
@@ -209,30 +204,76 @@ func setOnionRelay(handle int64, enabled int32, maxBandwidthKBPS int) int32 {
 	if code != mesh.MOSS_OK {
 		return code
 	}
-	if (enabled != 0 && enabled != 1) || maxBandwidthKBPS < 0 {
-		return mesh.MOSS_ERR_CONFIG_INVALID
+	consent, err := onionFlag("enabled", enabled)
+	if err == nil && maxBandwidthKBPS < 0 {
+		err = fmt.Errorf("%w: bandwidth is %d KiB/s", mesh.ErrOnionOptionInvalid, maxBandwidthKBPS)
+	}
+	if err != nil {
+		return onionErrorCode(node.NoteError(err))
 	}
 	relay := node.OnionRelay()
-	relay.Enabled, relay.MaxBandwidthKBPS = enabled == 1, maxBandwidthKBPS
+	relay.Enabled, relay.MaxBandwidthKBPS = consent, maxBandwidthKBPS
 	node.SetOnionRelay(relay)
 	return mesh.MOSS_OK
 }
 
-func openOnionRendezvous(handle int64, opts mesh.OnionRendezvousOptions, timeout time.Duration) (string, int32) {
+// openOnionRendezvous is the body of both rendezvous exports: fastIssuer is
+// nil for Moss_OpenOnionRendezvous and the host's hex otherwise. Malformed
+// input fails with MOSS_ERR_CONFIG_INVALID and its reason in LastError.
+func openOnionRendezvous(handle int64, avoid string, distinctOperators int32, fastIssuer *string, timeout time.Duration) (string, int32) {
 	node, code := getNode(handle)
 	if code != mesh.MOSS_OK {
 		return "", code
+	}
+	distinct, err := onionFlag("distinct operators", distinctOperators)
+	opts := mesh.OnionRendezvousOptions{Avoid: avoid, DistinctOperators: distinct}
+	if err == nil && fastIssuer != nil {
+		opts.FastIssuer, err = decodeFastIssuer(*fastIssuer)
+	}
+	if err != nil {
+		return "", onionErrorCode(node.NoteError(err))
 	}
 	address, err := node.OpenOnionRendezvous(opts, timeout)
 	return address, onionErrorCode(err)
 }
 
-func openOnionRendezvousRoute(handle int64, local, remote string, opts mesh.OnionRouteOptions, timeout time.Duration) int32 {
+// openOnionRendezvousRoute is the body of both rendezvous route exports:
+// tokens is nil for an unpaid route and the host's comma-separated hex
+// otherwise.
+func openOnionRendezvousRoute(handle int64, local, remote string, hops, distinctOperators int32, tokens *string, timeout time.Duration) int32 {
 	node, code := getNode(handle)
 	if code != mesh.MOSS_OK {
 		return code
 	}
+	distinct, err := onionFlag("distinct operators", distinctOperators)
+	opts := mesh.OnionRouteOptions{Hops: int(hops), DistinctOperators: distinct}
+	if err == nil && tokens != nil {
+		var ok bool
+		if opts.Tokens, ok = decodeTokens(*tokens); !ok {
+			err = fmt.Errorf("%w: tokens are not comma-separated hex", mesh.ErrOnionOptionInvalid)
+		}
+	}
+	if err != nil {
+		return onionErrorCode(node.NoteError(err))
+	}
 	return onionErrorCode(node.OpenOnionRendezvousRoute(local, remote, opts, timeout))
+}
+
+// onionFlag reads a host's 0 or 1.
+func onionFlag(name string, value int32) (bool, error) {
+	if value != 0 && value != 1 {
+		return false, fmt.Errorf("%w: %s is %d, not 0 or 1", mesh.ErrOnionOptionInvalid, name, value)
+	}
+	return value == 1, nil
+}
+
+// decodeFastIssuer reads the hex of an issuer's 32-byte key id.
+func decodeFastIssuer(text string) ([]byte, error) {
+	issuer, err := hex.DecodeString(text)
+	if err != nil || len(issuer) != sha256.Size {
+		return nil, fmt.Errorf("%w: fast issuer is not the hex of a 32-byte key id", mesh.ErrOnionOptionInvalid)
+	}
+	return issuer, nil
 }
 
 func openOnionRoute(handle int64, peerID string, hops int, relays string, timeout time.Duration) int32 {
@@ -272,7 +313,7 @@ func onionErrorCode(err error) int32 {
 		return mesh.MOSS_ERR_ONION_NOT_OPEN
 	case errors.Is(err, mesh.ErrOnionPayloadTooLarge):
 		return mesh.MOSS_ERR_MESSAGE_TOO_LARGE
-	case errors.Is(err, mesh.ErrOnionAddressInvalid):
+	case errors.Is(err, mesh.ErrOnionAddressInvalid), errors.Is(err, mesh.ErrOnionOptionInvalid):
 		return mesh.MOSS_ERR_CONFIG_INVALID
 	}
 	return mesh.MOSS_ERR_INTERNAL

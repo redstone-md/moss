@@ -128,7 +128,7 @@ func onionMailboxSigned(relay, mailbox string) []byte {
 // peer who opens many rendezvous with this node cannot redraw it at will.
 func (n *Node) OpenOnionRendezvous(opts OnionRendezvousOptions, timeout time.Duration) (string, error) {
 	address, err := n.openOnionRendezvous(opts, timeout)
-	return address, n.noteOnionError(err)
+	return address, n.NoteError(err)
 }
 
 func (n *Node) openOnionRendezvous(opts OnionRendezvousOptions, timeout time.Duration) (string, error) {

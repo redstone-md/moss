@@ -50,6 +50,9 @@ var (
 	ErrOnionTimeout = errors.New("onion route not confirmed by the target in time")
 	// ErrOnionPayloadTooLarge means the payload exceeds MaxOnionPayload.
 	ErrOnionPayloadTooLarge = errors.New("onion payload exceeds the packet capacity")
+	// ErrOnionOptionInvalid means a caller's option is malformed, or names
+	// something the kind of route or rendezvous it opens cannot use.
+	ErrOnionOptionInvalid = errors.New("onion option invalid")
 )
 
 // OnionFailure says why a hop of an onion route failed.
@@ -135,7 +138,7 @@ type onionRoute struct {
 // or CloseOnionRoute. A failure names the hop (*OnionHopError), or is
 // ErrOnionNoRoute or ErrOnionTimeout. The target is never contacted directly.
 func (n *Node) OpenOnionRoute(target string, opts OnionRouteOptions, timeout time.Duration) error {
-	return n.noteOnionError(n.openOnionRoute(target, opts, timeout))
+	return n.NoteError(n.openOnionRoute(target, opts, timeout))
 }
 
 func (n *Node) openOnionRoute(target string, opts OnionRouteOptions, timeout time.Duration) error {
@@ -185,7 +188,7 @@ func (n *Node) confirmOnionRoute(route *onionRoute, timeout time.Duration) error
 // it to arrive. It fails when no route is open or the payload is too large,
 // and returns the hop failure once a hop has reported one, closing the route.
 func (n *Node) SendOnion(target string, payload []byte) error {
-	return n.noteOnionError(n.sendOnion(target, payload))
+	return n.NoteError(n.sendOnion(target, payload))
 }
 
 func (n *Node) sendOnion(target string, payload []byte) error {
@@ -209,9 +212,9 @@ func (n *Node) sendOnion(target string, payload []byte) error {
 	return n.sendOnionPacket(route, n.onionExit(route, onionKindData, payload), nil)
 }
 
-// noteOnionError keeps a failure's text for LastError, which FFI hosts read
-// behind the coarse MOSS_ERR_ONION_* codes.
-func (n *Node) noteOnionError(err error) error {
+// NoteError keeps a failure's text for LastError, which FFI hosts read
+// behind the coarse MOSS_ERR_* codes, and returns it.
+func (n *Node) NoteError(err error) error {
 	if err != nil {
 		n.setLastError(err.Error())
 	}
