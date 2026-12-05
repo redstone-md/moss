@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/redstone-md/moss/internal/nat"
 	"github.com/redstone-md/moss/internal/privacypass"
 )
 
@@ -283,5 +284,29 @@ func TestATokenlessRendezvousIgnoresFastAdverts(t *testing.T) {
 	first := firstRelays(end, nil, 64)
 	if first[onionID(plain)] == 0 || first[onionID(fast)] == 0 {
 		t.Fatalf("a call without tokens does not draw evenly among relays: %v", first)
+	}
+}
+
+// A relay whose pass table is full refuses the route before it spends the
+// token, so the sender can pay the same token there once a pass frees up.
+func TestAFullPassTableLeavesTheTokenUnspent(t *testing.T) {
+	issuer := newFastIssuer(t)
+	relay, err := newFastRelay(issuer.config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range fastPassLimit {
+		var held [passSize]byte
+		binary.BigEndian.PutUint32(held[:], uint32(i))
+		relay.passes[held] = &fastPass{bucket: nat.NewTokenBucket(relay.rate, relay.rate), used: time.Now()}
+	}
+	probe := onionHop{fast: true, pass: [passSize]byte{0xff}, token: issuer.token(t)}
+
+	if refusal, ok := relay.admit(probe, onionWireSize); ok || refusal != onionReplyOverLimit {
+		t.Fatalf("a full relay answered %d, %v; want over its limit", refusal, ok)
+	}
+	delete(relay.passes, [passSize]byte{})
+	if _, ok := relay.admit(probe, onionWireSize); !ok {
+		t.Fatal("the token a full relay refused was spent anyway")
 	}
 }

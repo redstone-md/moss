@@ -114,6 +114,9 @@ type fastRelay struct {
 
 	mu     sync.Mutex
 	passes map[[passSize]byte]*fastPass
+	// opening counts the passes whose tokens are being redeemed: they hold
+	// a place in the table, so a full relay refuses before a token is spent.
+	opening int
 }
 
 type fastPass struct {
@@ -148,11 +151,26 @@ func newFastRelay(config *FastRelayConfig) (*fastRelay, error) {
 	return &fastRelay{issuer: issuer, cert: cert, spent: spent, rate: kbps * 1024, passes: make(map[[passSize]byte]*fastPass)}, nil
 }
 
-// redeem spends token and opens pass on it.
-func (f *fastRelay) redeem(pass [passSize]byte, token []byte) bool {
-	if f.issuer.Redeem(token, f.spent) != nil {
-		return false
+// redeem spends token and opens pass on it. A relay whose table is full
+// refuses with onionReplyOverLimit before it touches the token.
+func (f *fastRelay) redeem(pass [passSize]byte, token []byte) (refusal byte, ok bool) {
+	if !f.reserve() {
+		return onionReplyOverLimit, false
 	}
+	redeemed := f.issuer.Redeem(token, f.spent) == nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.opening--
+	if !redeemed {
+		return onionReplyTokenRefused, false
+	}
+	f.passes[pass] = &fastPass{bucket: nat.NewTokenBucket(f.rate, f.rate), used: time.Now()}
+	return 0, true
+}
+
+// reserve holds a place in the pass table, after forgetting idle passes,
+// and reports whether one was free.
+func (f *fastRelay) reserve() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	now := time.Now()
@@ -161,10 +179,10 @@ func (f *fastRelay) redeem(pass [passSize]byte, token []byte) bool {
 			delete(f.passes, id)
 		}
 	}
-	if len(f.passes) >= fastPassLimit {
+	if len(f.passes)+f.opening >= fastPassLimit {
 		return false
 	}
-	f.passes[pass] = &fastPass{bucket: nat.NewTokenBucket(f.rate, f.rate), used: now}
+	f.opening++
 	return true
 }
 
@@ -186,8 +204,13 @@ func (f *fastRelay) charge(pass [passSize]byte, size int) (known, withinLimit bo
 // admit spends the token a probe carries on hop's pass, then charges the
 // pass for size bytes. A relay that is not fast refuses every fast hop.
 func (f *fastRelay) admit(hop onionHop, size int) (refusal byte, ok bool) {
-	if f == nil || (hop.token != nil && !f.redeem(hop.pass, hop.token)) {
+	if f == nil {
 		return onionReplyTokenRefused, false
+	}
+	if hop.token != nil {
+		if refusal, ok := f.redeem(hop.pass, hop.token); !ok {
+			return refusal, false
+		}
 	}
 	known, withinLimit := f.charge(hop.pass, size)
 	switch {
