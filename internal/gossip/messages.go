@@ -58,12 +58,10 @@ const (
 	// the TypeOnion with the same RequestID. Its payload is a reply sealed by
 	// the hop that originated it and re-wrapped by every hop on the way back.
 	TypeOnionReply EnvelopeType = "onion_reply"
-	// TypeOnionAdvert carries one peer's onion key (AdvertisedOnionKey) and
-	// its owner's relay consent (AdvertisedOnionRelay), the token issuer it
-	// redeems as a fast relay (AdvertisedOnionFastIssuer) and operator
-	// (AdvertisedOnionOperator), issued at Sequence (Unix nanoseconds) and
-	// signed by AdvertisedPeerID in Signature. It is flooded like a peer
-	// announcement but carries no address.
+	// TypeOnionAdvert carries one peer's onion role (OnionAdvert), issued
+	// at Sequence (Unix nanoseconds) and signed by AdvertisedPeerID in
+	// Signature. It is flooded like a peer announcement but carries no
+	// address.
 	TypeOnionAdvert EnvelopeType = "onion_advert"
 	// TypeOnionMailbox asks a consenting relay to hold a rendezvous mailbox:
 	// packets whose relay layer names the mailbox id (AdvertisedPeerID) go to
@@ -102,6 +100,18 @@ type OverlayProvider struct {
 	Payload []byte `json:"payload,omitempty"`
 }
 
+// OnionAdvert is a peer's onion role: the key senders seal its layer for,
+// its owner's relay consent, the key id of the Privacy Pass issuer whose
+// tokens it takes as a fast relay (empty for any other relay) with the fast
+// relay authority's certificate of it, and who operates it.
+type OnionAdvert struct {
+	Key        []byte `json:"key,omitempty"`
+	Relay      bool   `json:"relay,omitempty"`
+	FastIssuer []byte `json:"fast_issuer,omitempty"`
+	FastCert   []byte `json:"fast_cert,omitempty"`
+	Operator   string `json:"operator,omitempty"`
+}
+
 type Envelope struct {
 	Type                   EnvelopeType `json:"type"`
 	Channel                string       `json:"channel,omitempty"`
@@ -124,17 +134,9 @@ type Envelope struct {
 	AdvertisedRelayCapable bool         `json:"advertised_relay_capable,omitempty"`
 	AdvertisedNoiseStatic  []byte       `json:"advertised_noise_static,omitempty"`
 	AdvertisedSignature    []byte       `json:"advertised_signature,omitempty"`
-	// AdvertisedOnionKey, AdvertisedOnionRelay, AdvertisedOnionFastIssuer
-	// and AdvertisedOnionOperator are the payload of a TypeOnionAdvert.
-	// AdvertisedOnionFastIssuer is the key id of the Privacy Pass issuer
-	// whose tokens a fast relay takes, empty for any other relay, and
-	// AdvertisedOnionFastCert the fast relay authority's certificate of it.
-	AdvertisedOnionKey        []byte `json:"advertised_onion_key,omitempty"`
-	AdvertisedOnionRelay      bool   `json:"advertised_onion_relay,omitempty"`
-	AdvertisedOnionFastIssuer []byte `json:"advertised_onion_fast_issuer,omitempty"`
-	AdvertisedOnionFastCert   []byte `json:"advertised_onion_fast_cert,omitempty"`
-	AdvertisedOnionOperator   string `json:"advertised_onion_operator,omitempty"`
-	Reachable                 bool   `json:"reachable,omitempty"`
+	// OnionAdvert is the payload of a TypeOnionAdvert.
+	OnionAdvert *OnionAdvert `json:"onion_advert,omitempty"`
+	Reachable   bool         `json:"reachable,omitempty"`
 	// Signature is the sender's Ed25519 signature over the envelope's
 	// meaning: TypePublish signs the publish sender payload (see
 	// publishSenderSignaturePayload), TypeRoomInvite signs the invite

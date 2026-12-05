@@ -133,11 +133,11 @@ func (a onionAdvert) fastFor(keyID []byte) bool {
 
 // fastIssuerOf is the issuer a consenting relay's advert names, nil for
 // none or a malformed one.
-func fastIssuerOf(env gossip.Envelope) []byte {
-	if !env.AdvertisedOnionRelay || len(env.AdvertisedOnionFastIssuer) != sha256.Size {
+func fastIssuerOf(role *gossip.OnionAdvert) []byte {
+	if !role.Relay || len(role.FastIssuer) != sha256.Size {
 		return nil
 	}
-	return append([]byte(nil), env.AdvertisedOnionFastIssuer...)
+	return append([]byte(nil), role.FastIssuer...)
 }
 
 // fastIssuer is the issuer this node advertises it redeems: set only on a

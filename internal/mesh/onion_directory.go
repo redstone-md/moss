@@ -46,7 +46,7 @@ const onionOperatorLimit = 64
 
 func onionAdvertPayload(peerID string, key []byte, relay bool, fastIssuer, fastCert []byte, operator string, issued uint64) []byte {
 	payload := make([]byte, 0, 128)
-	payload = append(payload, "moss-onion-advert/v4\x00"...)
+	payload = append(payload, "moss-onion-advert/v5\x00"...)
 	payload = append(payload, peerID...)
 	payload = append(payload, 0)
 	payload = append(payload, key...)
@@ -73,39 +73,42 @@ func (a onionAdvert) operatorOf() string {
 
 func (a onionAdvert) envelope() gossip.Envelope {
 	return gossip.Envelope{
-		Type:                      gossip.TypeOnionAdvert,
-		AdvertisedPeerID:          a.peerID,
-		AdvertisedOnionKey:        a.key,
-		AdvertisedOnionRelay:      a.relay,
-		AdvertisedOnionFastIssuer: a.fastIssuer,
-		AdvertisedOnionFastCert:   a.fastCert,
-		AdvertisedOnionOperator:   a.operator,
-		Sequence:                  a.issued,
-		Signature:                 a.signature,
+		Type:             gossip.TypeOnionAdvert,
+		AdvertisedPeerID: a.peerID,
+		OnionAdvert: &gossip.OnionAdvert{
+			Key:        a.key,
+			Relay:      a.relay,
+			FastIssuer: a.fastIssuer,
+			FastCert:   a.fastCert,
+			Operator:   a.operator,
+		},
+		Sequence:  a.issued,
+		Signature: a.signature,
 	}
 }
 
 // onionAdvertFromEnvelope returns the advert env carries when its signature
 // by the advertised peer checks out.
 func onionAdvertFromEnvelope(env gossip.Envelope) (onionAdvert, bool) {
-	if !onion.ValidPublic(env.AdvertisedOnionKey) || len(env.AdvertisedOnionOperator) > onionOperatorLimit || len(env.AdvertisedOnionFastCert) > fastCertSize {
+	role := env.OnionAdvert
+	if role == nil || !onion.ValidPublic(role.Key) || len(role.Operator) > onionOperatorLimit || len(role.FastCert) > fastCertSize {
 		return onionAdvert{}, false
 	}
 	publicKey, err := hex.DecodeString(env.AdvertisedPeerID)
 	if err != nil {
 		return onionAdvert{}, false
 	}
-	payload := onionAdvertPayload(env.AdvertisedPeerID, env.AdvertisedOnionKey, env.AdvertisedOnionRelay, env.AdvertisedOnionFastIssuer, env.AdvertisedOnionFastCert, env.AdvertisedOnionOperator, env.Sequence)
+	payload := onionAdvertPayload(env.AdvertisedPeerID, role.Key, role.Relay, role.FastIssuer, role.FastCert, role.Operator, env.Sequence)
 	if !mcrypto.Verify(publicKey, payload, env.Signature) {
 		return onionAdvert{}, false
 	}
 	return onionAdvert{
 		peerID:     env.AdvertisedPeerID,
-		key:        append([]byte(nil), env.AdvertisedOnionKey...),
-		relay:      env.AdvertisedOnionRelay,
-		fastIssuer: fastIssuerOf(env),
-		fastCert:   append([]byte(nil), env.AdvertisedOnionFastCert...),
-		operator:   env.AdvertisedOnionOperator,
+		key:        append([]byte(nil), role.Key...),
+		relay:      role.Relay,
+		fastIssuer: fastIssuerOf(role),
+		fastCert:   append([]byte(nil), role.FastCert...),
+		operator:   role.Operator,
 		issued:     env.Sequence,
 		signature:  append([]byte(nil), env.Signature...),
 	}, true

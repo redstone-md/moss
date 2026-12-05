@@ -55,6 +55,13 @@ resolved them must keep resolving them.
   authority the client pins (`onion_relay.fast.certificate`,
   `onion_fast_authority`), so no relay can make itself one.
   The onion advert label is now v4.
+- **Onion adverts travel as one nested object.** The five
+  `advertised_onion_*` envelope fields are now `onion_advert` with `key`,
+  `relay`, `fast_issuer`, `fast_cert` and `operator`, and the signed advert
+  label is v5. Nodes of the earlier layout ignore v5 adverts and the other
+  way round, so relays and clients move together. Operator tags stay
+  self-declared: one party running several untagged relays still counts as
+  several operators.
 - **Masq (the peer-to-peer uTLS Chrome masquerade) is now on by default —
   opt-out, not opt-in.** `mesh.DefaultConfig()` returns
   `MasqConfig{Enabled: true, CoverSNI: "en.wikipedia.org"}`, so every direct
