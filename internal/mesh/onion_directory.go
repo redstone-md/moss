@@ -270,6 +270,20 @@ func (n *Node) pickMiddleRelays(directory map[string]onionAdvert, count int, tak
 	return nil, fmt.Errorf("%w: %d more consenting relays needed, %d qualify", ErrOnionNoRoute, count, len(picked))
 }
 
+// checkDistinctOperators refuses a route on which two of ids share an
+// operator.
+func checkDistinctOperators(directory map[string]onionAdvert, ids []string) error {
+	seen := make(map[string]string, len(ids))
+	for _, id := range ids {
+		operator := operatorIn(directory, id)
+		if other, taken := seen[operator]; taken {
+			return fmt.Errorf("%w: %s and %s share an operator", ErrOnionNoRoute, shortPeerID(other), shortPeerID(id))
+		}
+		seen[operator] = id
+	}
+	return nil
+}
+
 func shuffleIDs(ids []string) {
 	rand.Shuffle(len(ids), func(i, j int) { ids[i], ids[j] = ids[j], ids[i] })
 }

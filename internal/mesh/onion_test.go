@@ -221,3 +221,28 @@ func TestOnionRelayThatWithdrawsConsentIsNoLongerPicked(t *testing.T) {
 		t.Fatalf("a route needing the withdrawn relay returned %v", err)
 	}
 }
+
+// With DistinctOperators no two hops of a route, the target included, share
+// an operator, whether the sender names the relays or Moss picks them.
+func TestDistinctOperatorsHoldOnEveryRouteToANode(t *testing.T) {
+	o := newOnionNet(t)
+	first := o.start(onionNodeSpec{relay: true, operator: "shared"})
+	second := o.start(onionNodeSpec{relay: true, operator: "other", links: []*Node{first}})
+	target := o.start(onionNodeSpec{operator: "shared", links: []*Node{second}})
+	sender := o.start(onionNodeSpec{maxPeers: 1, links: []*Node{first}})
+	waitForOnionKeys(t, sender, first, second, target)
+	named := []string{onionID(first), onionID(second)}
+
+	for name, opts := range map[string]OnionRouteOptions{
+		"picked":         {Hops: 2, DistinctOperators: true},
+		"named":          {Relays: named, DistinctOperators: true},
+		"named reversed": {Relays: []string{onionID(second), onionID(first)}, DistinctOperators: true},
+	} {
+		if err := sender.OpenOnionRoute(onionID(target), opts, 5*time.Second); !errors.Is(err, ErrOnionNoRoute) {
+			t.Fatalf("%s relays sharing the target's operator returned %v", name, err)
+		}
+	}
+	if err := sender.OpenOnionRoute(onionID(target), OnionRouteOptions{Relays: named}, 10*time.Second); err != nil {
+		t.Fatalf("control: the same relays without DistinctOperators: %v", err)
+	}
+}

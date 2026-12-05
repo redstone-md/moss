@@ -98,8 +98,9 @@ func (e *OnionHopError) Error() string {
 
 // OnionRouteOptions chooses the relays of a route. Relays, when set, names
 // them in order; otherwise Hops consenting relays (DefaultOnionRelays when
-// zero) are picked from the directory, preferring a connected first relay,
-// and with DistinctOperators no two of one operator.
+// zero) are picked from the directory, preferring a connected first relay.
+// With DistinctOperators, named or picked, no two relays and the target
+// share an operator.
 //
 // Tokens, on a rendezvous route, holds one Privacy Pass token per relay in
 // route order: every relay must then be a fast relay, each spends its token
@@ -272,6 +273,11 @@ func (n *Node) buildOnionRoute(target string, opts OnionRouteOptions) (*onionRou
 	if err := n.checkOnionRelays(target, relays); err != nil {
 		return nil, err
 	}
+	if opts.DistinctOperators {
+		if err := checkDistinctOperators(directory, append(slices.Clone(relays), target)); err != nil {
+			return nil, err
+		}
+	}
 	return newOnionRoute(directory, target, relays, targetAdvert.Key)
 }
 
@@ -323,13 +329,17 @@ func (n *Node) checkOnionRelays(target string, relays []string) error {
 // pickOnionRelays draws the relays opts asks for at random. The first is a
 // relay this node is already connected to when there is one, so the
 // sender's address is shown to as few relays as possible; the rest are drawn
-// from all other consenting relays alike.
+// from all other consenting relays alike. With DistinctOperators none shares
+// an operator with the target or another relay.
 func (n *Node) pickOnionRelays(target string, opts OnionRouteOptions, directory map[string]onionAdvert) ([]string, error) {
 	hops, err := opts.relayCount()
 	if err != nil {
 		return nil, err
 	}
-	candidates := n.consentingRelays(directory, func(id string, _ onionAdvert) bool { return id == target })
+	targetOperator := operatorIn(directory, target)
+	candidates := n.consentingRelays(directory, func(id string, advert onionAdvert) bool {
+		return id == target || (opts.DistinctOperators && advert.operatorOf() == targetOperator)
+	})
 	if len(candidates) < hops {
 		return nil, fmt.Errorf("%w: %d consenting relays known, %d needed", ErrOnionNoRoute, len(candidates), hops)
 	}

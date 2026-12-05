@@ -48,8 +48,10 @@ func (n *Node) buildRendezvousRoute(local *onionRendezvous, remote rendezvousAdd
 		return nil, fmt.Errorf("%w: both ends wait at relay %s", ErrOnionNoRoute, shortPeerID(ends[1]))
 	}
 	directory := n.onion.directory.snapshot()
-	if opts.DistinctOperators && operatorIn(directory, ends[0]) == operatorIn(directory, ends[1]) {
-		return nil, fmt.Errorf("%w: both ends wait at relays of one operator", ErrOnionNoRoute)
+	if opts.DistinctOperators {
+		if err := checkDistinctOperators(directory, ends); err != nil {
+			return nil, err
+		}
 	}
 	issuer := tokensIssuer(opts.Tokens)
 	if len(opts.Tokens) > 0 && issuer == nil {

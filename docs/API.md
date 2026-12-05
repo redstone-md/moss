@@ -643,7 +643,8 @@ it. Returns `MOSS_ERR_CONFIG_INVALID` for other values.
 The relay keeps the operator it was configured with.
 
 The Go API is `OpenOnionRoute(peerID, OnionRouteOptions{Hops, Relays,
-DistinctOperators}, timeout)`, `OpenOnionRendezvous`,
+DistinctOperators}, timeout)` (with `DistinctOperators`, named or picked,
+no two relays and the target share an operator), `OpenOnionRendezvous`,
 `OpenOnionRendezvousRoute`, `CloseOnionRendezvous`, `SendOnion`,
 `CloseOnionRoute`, `OnionRoute`, `OnionRouteRelays`, `SetOnionRelay`,
 `OnionRelay` and `Config.OnionRelay`; failures are `*OnionHopError` (with
