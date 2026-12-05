@@ -28,13 +28,14 @@ type onionNodeSpec struct {
 	limitKiB int
 	maxPeers int
 	links    []*Node
+	fast     *FastRelayConfig
 }
 
 func (o *onionNet) start(spec onionNodeSpec) *Node {
 	o.t.Helper()
 	cfg := isolatedTestConfig(o.network)
 	cfg.GossipSub.HeartbeatMS = 50
-	cfg.OnionRelay = OnionRelayConfig{Enabled: spec.relay, MaxBandwidthKBPS: spec.limitKiB, Operator: spec.operator}
+	cfg.OnionRelay = OnionRelayConfig{Enabled: spec.relay, MaxBandwidthKBPS: spec.limitKiB, Operator: spec.operator, Fast: spec.fast}
 	if spec.maxPeers > 0 {
 		cfg.MaxPeers = spec.maxPeers
 	}

@@ -1,0 +1,98 @@
+package privacypass
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// rfcVector is RFC 9578 Appendix A.2, test vector 1, shared with the Mosh
+// client and issuer tests so all three agree on one token.
+type rfcVector struct {
+	PKI            string `json:"pkI"`
+	TokenChallenge string `json:"token_challenge"`
+	Token          string `json:"token"`
+}
+
+func loadVector(t *testing.T) (key, challenge, token []byte) {
+	t.Helper()
+	raw, err := os.ReadFile("testdata/rfc9578-type2-vector.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vector rfcVector
+	if err := json.Unmarshal(raw, &vector); err != nil {
+		t.Fatal(err)
+	}
+	decode := func(text string) []byte {
+		bytes, err := hex.DecodeString(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return bytes
+	}
+	return decode(vector.PKI), decode(vector.TokenChallenge), decode(vector.Token)
+}
+
+func TestTheRFCVectorTokenVerifiesAndATamperedOneDoesNot(t *testing.T) {
+	key, challenge, token := loadVector(t)
+	issuer, err := NewIssuer(key, "issuer.example")
+	if err != nil {
+		t.Fatalf("NewIssuer: %v", err)
+	}
+	digest := sha256.Sum256(challenge)
+	if _, err := issuer.verify(token, digest); err != nil {
+		t.Fatalf("the RFC token does not verify: %v", err)
+	}
+	for _, at := range []int{0, 2, 40, 70, TokenSize - 1} {
+		tampered := append([]byte(nil), token...)
+		tampered[at] ^= 1
+		if _, err := issuer.verify(tampered, digest); !errors.Is(err, ErrInvalidToken) {
+			t.Fatalf("a token with byte %d flipped verifies", at)
+		}
+	}
+	if _, err := issuer.Verify(token); !errors.Is(err, ErrInvalidToken) {
+		t.Fatal("a token for another challenge verifies against the pinned one")
+	}
+}
+
+func TestAKeyThatIsNotAnRSASSAPSSKeyIsRefused(t *testing.T) {
+	key, _, _ := loadVector(t)
+	if _, err := NewIssuer(key[:len(key)-1], "issuer.example"); err == nil {
+		t.Fatal("a truncated key was pinned")
+	}
+	if _, err := NewIssuer(key, ""); err == nil {
+		t.Fatal("an issuer without a name was pinned")
+	}
+}
+
+func TestASpentTokenStaysSpentAcrossARestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "spent")
+	first, err := OpenSpentSet(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonce := [nonceSize]byte{7}
+	if !first.Spend(nonce) {
+		t.Fatal("a fresh nonce was refused")
+	}
+	if first.Spend(nonce) {
+		t.Fatal("a nonce was spent twice")
+	}
+	_ = first.Close()
+	restarted, err := OpenSpentSet(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = restarted.Close() })
+	if restarted.Spend(nonce) {
+		t.Fatal("a restart forgot a spent nonce")
+	}
+	if !restarted.Spend([nonceSize]byte{8}) {
+		t.Fatal("a fresh nonce was refused after the restart")
+	}
+}

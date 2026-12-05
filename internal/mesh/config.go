@@ -135,10 +135,29 @@ type Config struct {
 // operator. It is self-declared, like Tor's relay family: it keeps honest
 // operators apart and proves nothing about a dishonest one. Empty means the
 // node is an operator of its own.
+//
+// Fast, when set, makes the relay a fast relay: it advertises so and gives a
+// route that redeems a token of the pinned issuer a budget of its own.
 type OnionRelayConfig struct {
-	Enabled          bool   `json:"enabled"`
-	MaxBandwidthKBPS int    `json:"max_bandwidth_kbps"`
-	Operator         string `json:"operator,omitempty"`
+	Enabled          bool             `json:"enabled"`
+	MaxBandwidthKBPS int              `json:"max_bandwidth_kbps"`
+	Operator         string           `json:"operator,omitempty"`
+	Fast             *FastRelayConfig `json:"fast,omitempty"`
+}
+
+// FastRelayConfig pins the Privacy Pass issuer (RFC 9578, token type 2,
+// blind RSA) whose tokens a fast relay redeems. IssuerKey is the issuer's
+// public key in base64, encoded as the RFC's Issuer Public Key; IssuerName
+// names it in the token challenge, which has no redemption context and no
+// origin, so a client fetches tokens before it knows its route. A route that
+// spends a token here gets PassKBPS KiB/s (zero means the default) apart
+// from the relay's shared budget. SpentPath keeps spent tokens across
+// restarts; empty keeps them in memory only.
+type FastRelayConfig struct {
+	IssuerKey  string `json:"issuer_key"`
+	IssuerName string `json:"issuer_name"`
+	PassKBPS   int    `json:"pass_kbps,omitempty"`
+	SpentPath  string `json:"spent_path,omitempty"`
 }
 
 // defaultOnionRelayKBPS is the forwarding budget of a relay whose owner

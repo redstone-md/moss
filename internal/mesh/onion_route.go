@@ -62,6 +62,9 @@ const (
 	OnionRelayRefused
 	// OnionRelayOverLimit: the relay is over its bandwidth limit.
 	OnionRelayOverLimit
+	// OnionRelayTokenRefused: a fast relay refused the route's token, one
+	// it was handed before or not its issuer's, or no longer knows its pass.
+	OnionRelayTokenRefused
 )
 
 func (f OnionFailure) String() string {
@@ -72,6 +75,8 @@ func (f OnionFailure) String() string {
 		return "refuses to relay"
 	case OnionRelayOverLimit:
 		return "over its bandwidth limit"
+	case OnionRelayTokenRefused:
+		return "refused the token"
 	}
 	return "failed"
 }
@@ -95,10 +100,15 @@ func (e *OnionHopError) Error() string {
 // them in order; otherwise Hops consenting relays (DefaultOnionRelays when
 // zero) are picked from the directory, preferring a connected first relay,
 // and with DistinctOperators no two of one operator.
+//
+// Tokens, on a rendezvous route, holds one Privacy Pass token per relay in
+// route order: every relay must then be a fast relay, each spends its token
+// when the route opens and carries the route on a budget of its own.
 type OnionRouteOptions struct {
 	Hops              int
 	Relays            []string
 	DistinctOperators bool
+	Tokens            [][]byte
 }
 
 // onionRoute is one open route: its relays in order and the onion keys of
@@ -112,35 +122,9 @@ type onionRoute struct {
 	keys    [][]byte
 	signer  ed25519.PrivateKey
 	mailbox bool
-	err     error
-}
-
-// maxPayload is the largest SendOnion payload this route carries.
-func (r *onionRoute) maxPayload() int {
-	if r.mailbox {
-		return MaxOnionRendezvousPayload(len(r.relays))
-	}
-	return MaxOnionPayload(len(r.relays))
-}
-
-// MaxOnionPayload is the largest payload SendOnion carries over relays relays.
-func MaxOnionPayload(relays int) int {
-	forward := make([]int, relays)
-	for i := range forward {
-		forward[i] = 32
-	}
-	return onion.MaxExitPayload(forward) - onionExitHeader
-}
-
-// MaxOnionRendezvousPayload is the largest payload SendOnion carries to a
-// rendezvous over relays relays: the last relay's layer names a mailbox.
-func MaxOnionRendezvousPayload(relays int) int {
-	forward := make([]int, relays)
-	for i := range forward {
-		forward[i] = 32
-	}
-	forward[relays-1]++
-	return onion.MaxExitPayload(forward) - onionExitHeader
+	// fast holds the tokens and passes of a route through fast relays.
+	fast *fastRoute
+	err  error
 }
 
 // OpenOnionRoute builds a route to target and confirms it end to end: the
@@ -153,6 +137,9 @@ func (n *Node) OpenOnionRoute(target string, opts OnionRouteOptions, timeout tim
 }
 
 func (n *Node) openOnionRoute(target string, opts OnionRouteOptions, timeout time.Duration) error {
+	if len(opts.Tokens) > 0 {
+		return fmt.Errorf("%w: tokens buy rendezvous routes only", ErrOnionNoRoute)
+	}
 	route, err := n.buildOnionRoute(target, opts)
 	if err != nil {
 		return err
@@ -315,7 +302,7 @@ func (n *Node) pickOnionRelays(target string, opts OnionRouteOptions, directory 
 	shuffleIDs(connected)
 	shuffleIDs(others)
 	first := slices.Concat(connected, others)[:1]
-	rest, err := n.pickMiddleRelays(directory, hops-1, []string{first[0], target}, opts.DistinctOperators)
+	rest, err := n.pickMiddleRelays(directory, hops-1, []string{first[0], target}, opts.DistinctOperators, false)
 	if err != nil {
 		return nil, err
 	}
@@ -350,16 +337,7 @@ func onionExitSigned(target [32]byte, kind byte, data []byte) []byte {
 func (n *Node) sendOnionPacket(route *onionRoute, exit []byte, done chan error) error {
 	layers := make([]onion.Layer, 0, len(route.keys))
 	for i := range route.relays {
-		next := route.target
-		if i+1 < len(route.relays) {
-			next = route.relays[i+1]
-		}
-		nextID := decodePeerID(next)
-		hop := nextID[:]
-		if route.mailbox && i+1 == len(route.relays) {
-			hop = append([]byte{onionMailboxHop}, hop...)
-		}
-		layers = append(layers, onion.Layer{Key: route.keys[i], Payload: hop})
+		layers = append(layers, onion.Layer{Key: route.keys[i], Payload: route.hop(i, done != nil)})
 	}
 	layers = append(layers, onion.Layer{Key: route.keys[len(route.relays)], Payload: exit})
 	packet, circuit, err := onion.Seal(layers)

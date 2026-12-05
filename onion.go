@@ -11,8 +11,14 @@ import (
 // value, and a Config without it, relays nothing.
 type OnionRelayConfig = mesh.OnionRelayConfig
 
+// FastRelayConfig makes a consenting relay a fast relay: it pins a Privacy
+// Pass issuer and carries a route that spends one of its tokens on a budget
+// of its own.
+type FastRelayConfig = mesh.FastRelayConfig
+
 // OnionRouteOptions chooses an onion route's relays: Hops of them (2 when
 // zero, at most 3) picked from consenting relays, or Relays named in order.
+// Tokens, one per relay, make a rendezvous route run through fast relays.
 type OnionRouteOptions = mesh.OnionRouteOptions
 
 // OnionHopError names the hop that broke a route and why. Hop counts from 1;
@@ -26,6 +32,8 @@ const (
 	OnionHopUnreachable = mesh.OnionHopUnreachable
 	OnionRelayRefused   = mesh.OnionRelayRefused
 	OnionRelayOverLimit = mesh.OnionRelayOverLimit
+	// OnionRelayTokenRefused: a fast relay refused the route's token.
+	OnionRelayTokenRefused = mesh.OnionRelayTokenRefused
 
 	MinOnionRelays = mesh.MinOnionRelays
 	MaxOnionRelays = mesh.MaxOnionRelays
@@ -44,6 +52,12 @@ var (
 // MaxOnionPayload is the largest SendOnion payload over relays relays.
 func MaxOnionPayload(relays int) int {
 	return mesh.MaxOnionPayload(relays)
+}
+
+// MaxOnionFastPayload is the largest SendOnion payload over a rendezvous
+// route through relays fast relays.
+func MaxOnionFastPayload(relays int) int {
+	return mesh.MaxOnionFastPayload(relays)
 }
 
 // OpenOnionRoute builds an onion route to peerID through consenting relays

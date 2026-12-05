@@ -54,12 +54,18 @@ func (n *Node) buildRendezvousRoute(local *onionRendezvous, remote rendezvousAdd
 	if opts.DistinctOperators && operatorIn(directory, ends[0]) == operatorIn(directory, ends[1]) {
 		return nil, fmt.Errorf("%w: both ends wait at relays of one operator", ErrOnionNoRoute)
 	}
-	middle, err := n.pickMiddleRelays(directory, hops-2, ends, opts.DistinctOperators)
+	fast := len(opts.Tokens) > 0
+	middle, err := n.pickMiddleRelays(directory, hops-2, ends, opts.DistinctOperators, fast)
 	if err != nil {
 		return nil, err
 	}
 	relays := slices.Concat(ends[:1], middle, ends[1:])
 	route := &onionRoute{target: remote.mailbox, relays: relays, signer: local.signer, mailbox: true}
+	if fast {
+		if route.fast, err = fastRouteThrough(directory, relays, opts.Tokens); err != nil {
+			return nil, err
+		}
+	}
 	for _, relay := range relays {
 		advert, ok := directory[relay]
 		if !ok {
@@ -72,9 +78,9 @@ func (n *Node) buildRendezvousRoute(local *onionRendezvous, remote rendezvousAdd
 }
 
 // pickMiddleRelays draws count consenting relays that are neither this node
-// nor one of taken, and with distinct set of no operator already on the
-// route or drawn before.
-func (n *Node) pickMiddleRelays(directory map[string]onionAdvert, count int, taken []string, distinct bool) ([]string, error) {
+// nor one of taken, with distinct set of no operator already on the route or
+// drawn before, and with fast set only fast relays.
+func (n *Node) pickMiddleRelays(directory map[string]onionAdvert, count int, taken []string, distinct, fast bool) ([]string, error) {
 	if count == 0 {
 		return nil, nil
 	}
@@ -84,7 +90,7 @@ func (n *Node) pickMiddleRelays(directory map[string]onionAdvert, count int, tak
 	}
 	var candidates []string
 	for id, advert := range directory {
-		if advert.relay && id != n.localPeerID() && !slices.Contains(taken, id) {
+		if advert.relay && (advert.fast || !fast) && id != n.localPeerID() && !slices.Contains(taken, id) {
 			candidates = append(candidates, id)
 		}
 	}

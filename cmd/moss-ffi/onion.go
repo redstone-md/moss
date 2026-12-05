@@ -7,6 +7,7 @@ typedef int64_t MossHandle;
 import "C"
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -122,6 +123,41 @@ func Moss_OpenOnionRendezvousRoute(handle C.MossHandle, local, remote *C.char, h
 	}
 	opts := mesh.OnionRouteOptions{Hops: int(hops), DistinctOperators: distinctOperators == 1}
 	return C.int32_t(openOnionRendezvousRoute(int64(handle), C.GoString(local), C.GoString(remote), opts, time.Duration(timeoutMS)*time.Millisecond))
+}
+
+// Moss_OpenOnionRendezvousRouteWithTokens is Moss_OpenOnionRendezvousRoute
+// through fast relays only, paying each relay in route order with one
+// Privacy Pass token: tokens is the comma-separated hex of exactly hops
+// tokens (2 when hops is 0). Each relay spends its token when the route
+// opens and then carries it on a budget of its own; a relay that refuses
+// its token fails the open with MOSS_ERR_ONION_HOP_FAILED and a
+// Moss_LastError naming that relay. Tokens are spent even when a later hop
+// fails, so a retry takes fresh ones.
+//
+//export Moss_OpenOnionRendezvousRouteWithTokens
+func Moss_OpenOnionRendezvousRouteWithTokens(handle C.MossHandle, local, remote *C.char, hops, distinctOperators C.int32_t, tokens *C.char, timeoutMS C.int32_t) C.int32_t {
+	if local == nil || remote == nil || tokens == nil {
+		return C.int32_t(mesh.MOSS_ERR_CONFIG_INVALID)
+	}
+	paid, ok := decodeTokens(C.GoString(tokens))
+	if !ok {
+		return C.int32_t(mesh.MOSS_ERR_CONFIG_INVALID)
+	}
+	opts := mesh.OnionRouteOptions{Hops: int(hops), DistinctOperators: distinctOperators == 1, Tokens: paid}
+	return C.int32_t(openOnionRendezvousRoute(int64(handle), C.GoString(local), C.GoString(remote), opts, time.Duration(timeoutMS)*time.Millisecond))
+}
+
+// decodeTokens reads comma-separated hex tokens.
+func decodeTokens(text string) ([][]byte, bool) {
+	var tokens [][]byte
+	for _, part := range strings.Split(text, ",") {
+		token, err := hex.DecodeString(part)
+		if err != nil || len(token) == 0 {
+			return nil, false
+		}
+		tokens = append(tokens, token)
+	}
+	return tokens, true
 }
 
 // Moss_OnionRouteRelays returns the relays of the open route to peerID as a

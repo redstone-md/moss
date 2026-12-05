@@ -172,8 +172,10 @@ func (n *Node) CloseOnionRendezvous(address string) {
 	}
 }
 
-// rendezvousRelays lists consenting relays to wait at, best first: the
-// sticky guard, then connected relays, then the rest, each group shuffled.
+// rendezvousRelays lists consenting relays to wait at, best first: fast
+// relays before the rest, so a route the other end pays tokens for can end
+// here; within each, the sticky guard, then connected relays, then the
+// others, each group shuffled.
 func (n *Node) rendezvousRelays(avoid *rendezvousAddress, distinct bool) []string {
 	directory := n.onion.directory.snapshot()
 	avoidOperator := ""
@@ -181,22 +183,32 @@ func (n *Node) rendezvousRelays(avoid *rendezvousAddress, distinct bool) []strin
 		avoidOperator = operatorIn(directory, avoid.relay)
 	}
 	guard := n.onion.currentGuard()
-	var first, connected, others []string
+	// groups[0] are fast relays, groups[1] the rest; each holds the guard,
+	// connected relays and others.
+	var groups [2][3][]string
 	for id, advert := range directory {
+		tier := 1
+		if advert.fast {
+			tier = 0
+		}
 		switch {
 		case !advert.relay || id == n.localPeerID():
 		case avoid != nil && (id == avoid.relay || (distinct && advert.operatorOf() == avoidOperator)):
 		case id == guard:
-			first = append(first, id)
+			groups[tier][0] = append(groups[tier][0], id)
 		case n.directPeerConnected(id):
-			connected = append(connected, id)
+			groups[tier][1] = append(groups[tier][1], id)
 		default:
-			others = append(others, id)
+			groups[tier][2] = append(groups[tier][2], id)
 		}
 	}
-	shuffleIDs(connected)
-	shuffleIDs(others)
-	return slices.Concat(first, connected, others)
+	var ordered []string
+	for _, tier := range groups {
+		shuffleIDs(tier[1])
+		shuffleIDs(tier[2])
+		ordered = slices.Concat(ordered, tier[0], tier[1], tier[2])
+	}
+	return ordered
 }
 
 func shuffleIDs(ids []string) {

@@ -16,6 +16,7 @@ const (
 	onionReplyUnreachable
 	onionReplyRefused
 	onionReplyOverLimit
+	onionReplyTokenRefused
 )
 
 // onionDialTimeout bounds a relay's dial to a next hop it has no session with.
@@ -51,13 +52,24 @@ func (n *Node) handleOnionPacket(peer *peerConn, env gossip.Envelope) {
 		n.deliverOnionExit(peer, env.RequestID, n.localPeerID(), peeled)
 		return
 	}
+	hop, ok := parseOnionHop(peeled.Payload)
+	if !ok {
+		return
+	}
+	var admitted bool
+	if hop.fast {
+		admitted = n.admitFastForward(peer, env.RequestID, hop, peeled)
+	} else {
+		admitted = n.admitOnionForward(peer, env.RequestID, peeled)
+	}
 	switch {
-	case len(peeled.Payload) == 32:
-		next := hex.EncodeToString(peeled.Payload)
+	case !admitted:
+	case hop.mailbox:
+		n.forwardToMailbox(peer, env, hex.EncodeToString(hop.next[:]), peeled)
+	default:
+		next := hex.EncodeToString(hop.next[:])
 		n.tapOnion(peer.id, next, env, peeled)
 		n.forwardOnion(peer, env.RequestID, next, peeled)
-	case len(peeled.Payload) == 33 && peeled.Payload[0] == onionMailboxHop:
-		n.forwardToMailbox(peer, env, hex.EncodeToString(peeled.Payload[1:]), peeled)
 	}
 }
 
@@ -134,13 +146,10 @@ func (n *Node) admitOnionForward(prev *peerConn, prevLeg string, peeled onion.Pe
 	return false
 }
 
-// forwardToMailbox passes a peeled packet down the session that registered
-// mailbox. A mailbox is never dialled: without that session the packet is
-// unreachable.
+// forwardToMailbox passes an admitted packet down the session that
+// registered mailbox. A mailbox is never dialled: without that session the
+// packet is unreachable.
 func (n *Node) forwardToMailbox(prev *peerConn, env gossip.Envelope, mailbox string, peeled onion.Peeled) {
-	if !n.admitOnionForward(prev, env.RequestID, peeled) {
-		return
-	}
 	owner := n.mailboxOwner(mailbox)
 	if owner == nil {
 		n.replyOnion(prev, env.RequestID, peeled.Return, onionReplyUnreachable)
@@ -155,12 +164,9 @@ func (n *Node) forwardToMailbox(prev *peerConn, env gossip.Envelope, mailbox str
 	}
 }
 
-// forwardOnion passes a peeled packet on, if the owner consented and the
-// budget allows, and remembers the way back for the reply.
+// forwardOnion passes an admitted packet on and remembers the way back for
+// the reply.
 func (n *Node) forwardOnion(prev *peerConn, prevLeg, next string, peeled onion.Peeled) {
-	if !n.admitOnionForward(prev, prevLeg, peeled) {
-		return
-	}
 	if next == n.localPeerID() {
 		n.replyOnion(prev, prevLeg, peeled.Return, onionReplyUnreachable)
 		return
@@ -291,6 +297,8 @@ func onionOutcome(layer int, code byte, relays int) *OnionHopError {
 		return &OnionHopError{Hop: layer + 1, Relays: relays, Reason: OnionRelayRefused}
 	case onionReplyOverLimit:
 		return &OnionHopError{Hop: layer + 1, Relays: relays, Reason: OnionRelayOverLimit}
+	case onionReplyTokenRefused:
+		return &OnionHopError{Hop: layer + 1, Relays: relays, Reason: OnionRelayTokenRefused}
 	}
 	return &OnionHopError{Hop: layer + 1, Relays: relays, Reason: OnionHopUnreachable}
 }

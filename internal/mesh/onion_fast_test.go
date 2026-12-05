@@ -1,0 +1,223 @@
+package mesh
+
+import (
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/sha512"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/redstone-md/moss/internal/privacypass"
+)
+
+const fastIssuerName = "fast.test"
+
+// fastIssuer stands in for the token issuer: a blind RSA signature unblinds
+// to a plain RSASSA-PSS signature, so signing the token input directly
+// yields exactly the token a client would hold.
+type fastIssuer struct {
+	key     *rsa.PrivateKey
+	encoded []byte
+}
+
+func newFastIssuer(t *testing.T) *fastIssuer {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &fastIssuer{key: key, encoded: encodeIssuerKey(t, &key.PublicKey)}
+}
+
+// encodeIssuerKey encodes key the way RFC 9578 §8.2.2 does, reusing the
+// algorithm block of the RFC's own test vector.
+func encodeIssuerKey(t *testing.T, key *rsa.PublicKey) []byte {
+	t.Helper()
+	raw, err := os.ReadFile("../privacypass/testdata/rfc9578-type2-vector.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vector struct {
+		PKI string `json:"pkI"`
+	}
+	if err := json.Unmarshal(raw, &vector); err != nil {
+		t.Fatal(err)
+	}
+	rfcKey, _ := hex.DecodeString(vector.PKI)
+	pkcs1 := x509.MarshalPKCS1PublicKey(key)
+	algorithm := rfcKey[:len(rfcKey)-len(pkcs1)-5]
+	return append(append(append([]byte(nil), algorithm...), 0x03, 0x82, 0x01, 0x0f, 0x00), pkcs1...)
+}
+
+func (f *fastIssuer) config() *FastRelayConfig {
+	return &FastRelayConfig{IssuerKey: base64.StdEncoding.EncodeToString(f.encoded), IssuerName: fastIssuerName}
+}
+
+func (f *fastIssuer) token(t *testing.T) []byte {
+	t.Helper()
+	input := binary.BigEndian.AppendUint16(nil, privacypass.TokenType)
+	nonce := make([]byte, 32)
+	_, _ = rand.Read(nonce)
+	digest := privacypass.ChallengeDigest(fastIssuerName, nil, "")
+	keyID := sha256.Sum256(f.encoded)
+	input = append(append(append(input, nonce...), digest[:]...), keyID[:]...)
+	hashed := sha512.Sum384(input)
+	signature, err := rsa.SignPSS(rand.Reader, f.key, crypto.SHA384, hashed[:], &rsa.PSSOptions{SaltLength: 48, Hash: crypto.SHA384})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return append(input, signature...)
+}
+
+func (f *fastIssuer) tokens(t *testing.T, count int) [][]byte {
+	tokens := make([][]byte, count)
+	for i := range tokens {
+		tokens[i] = f.token(t)
+	}
+	return tokens
+}
+
+// fastNet is a caller and a callee each behind a fast relay of its own. The
+// relays share a small budget, so only a tokened route carries a call's
+// full video.
+type fastNet struct {
+	caller, callee           *Node
+	callerRelay, calleeRelay *Node
+	callerAddress            string
+	calleeAddress            string
+}
+
+const sharedBudgetKiB = 16
+
+func newFastNet(t *testing.T, issuer *fastIssuer) fastNet {
+	o := newOnionNet(t)
+	var f fastNet
+	spec := onionNodeSpec{relay: true, limitKiB: sharedBudgetKiB, fast: issuer.config()}
+	f.callerRelay = o.start(spec)
+	spec.links = []*Node{f.callerRelay}
+	f.calleeRelay = o.start(spec)
+	f.caller = o.start(onionNodeSpec{maxPeers: 1, links: []*Node{f.callerRelay}})
+	f.callee = o.start(onionNodeSpec{maxPeers: 1, links: []*Node{f.calleeRelay}})
+	waitForOnionKeys(t, f.caller, f.callerRelay, f.calleeRelay)
+	waitForOnionKeys(t, f.callee, f.callerRelay, f.calleeRelay)
+	var err error
+	if f.callerAddress, err = f.caller.OpenOnionRendezvous(OnionRendezvousOptions{}, 10*time.Second); err != nil {
+		t.Fatalf("caller rendezvous: %v", err)
+	}
+	if f.calleeAddress, err = f.callee.OpenOnionRendezvous(OnionRendezvousOptions{Avoid: f.callerAddress}, 10*time.Second); err != nil {
+		t.Fatalf("callee rendezvous: %v", err)
+	}
+	return f
+}
+
+func (f fastNet) callerRoute(tokens [][]byte) error {
+	return f.caller.OpenOnionRendezvousRoute(f.callerAddress, f.calleeAddress, OnionRouteOptions{Tokens: tokens}, 10*time.Second)
+}
+
+func assertTokenRefusedAt(t *testing.T, err error, hop int) {
+	t.Helper()
+	var hopErr *OnionHopError
+	if !errors.As(err, &hopErr) || hopErr.Reason != OnionRelayTokenRefused || hopErr.Hop != hop {
+		t.Fatalf("got %v, want relay %d refusing the token", err, hop)
+	}
+}
+
+func TestAFastRelayTakesATokenOnceAndRefusesItsReplay(t *testing.T) {
+	issuer := newFastIssuer(t)
+	f := newFastNet(t, issuer)
+	toCallee := sinkPackets(f.callee)
+	tokens := issuer.tokens(t, 2)
+
+	if err := f.callerRoute(tokens); err != nil {
+		t.Fatalf("a route paying fresh tokens did not open: %v", err)
+	}
+	if err := f.caller.SendOnion(mailboxOf(t, f.calleeAddress), []byte("fast hello")); err != nil {
+		t.Fatalf("SendOnion over the tokened route: %v", err)
+	}
+	toCallee.waitFor(t, 1)
+
+	assertTokenRefusedAt(t, f.callerRoute(tokens), 1)
+	replayAtLast := [][]byte{issuer.token(t), tokens[1]}
+	assertTokenRefusedAt(t, f.callerRoute(replayAtLast), 2)
+}
+
+func TestATokenOfAnotherIssuerOpensNoFastRoute(t *testing.T) {
+	f := newFastNet(t, newFastIssuer(t))
+	forged := newFastIssuer(t).tokens(t, 2)
+	assertTokenRefusedAt(t, f.callerRoute(forged), 1)
+}
+
+func TestATokenedRouteCarriesFullVideoThatTheSharedBudgetRefuses(t *testing.T) {
+	issuer := newFastIssuer(t)
+	f := newFastNet(t, issuer)
+	toCallee := sinkPackets(f.callee)
+	if err := f.callerRoute(issuer.tokens(t, 2)); err != nil {
+		t.Fatalf("tokened route: %v", err)
+	}
+	sent := sendAtFullVideoRate(t, f, 1500*time.Millisecond)
+	if sent == 0 {
+		t.Fatal("the tokened route stopped carrying packets")
+	}
+	toCallee.waitFor(t, sent)
+
+	if err := f.callerRoute(nil); err != nil {
+		t.Fatalf("untokened route: %v", err)
+	}
+	if sendAtFullVideoRate(t, f, 1500*time.Millisecond) != 0 {
+		t.Fatal("the shared budget carried full video for a route that paid nothing")
+	}
+}
+
+// fullVideoPacketsPerSecond is what Mosh paces a tokened call to: 600 kB/s
+// of 2114-byte Sphinx packets.
+const fullVideoPacketsPerSecond = 600_000 / onionWireSize
+
+// sendAtFullVideoRate paces packets over the caller's route for span and
+// answers how many it sent, or 0 when a relay broke the route meanwhile.
+func sendAtFullVideoRate(t *testing.T, f fastNet, span time.Duration) int {
+	t.Helper()
+	tick := time.NewTicker(time.Second / fullVideoPacketsPerSecond)
+	defer tick.Stop()
+	payload := make([]byte, 1200)
+	sent := 0
+	for end := time.Now().Add(span); time.Now().Before(end); <-tick.C {
+		if err := f.caller.SendOnion(mailboxOf(t, f.calleeAddress), payload); err != nil {
+			return 0
+		}
+		sent++
+	}
+	time.Sleep(300 * time.Millisecond)
+	if _, open := f.caller.OnionRoute(mailboxOf(t, f.calleeAddress)); !open {
+		return 0
+	}
+	return sent
+}
+
+func TestARendezvousWaitsAtAFastRelayFirst(t *testing.T) {
+	issuer := newFastIssuer(t)
+	o := newOnionNet(t)
+	plain := o.start(onionNodeSpec{relay: true})
+	fast := o.start(onionNodeSpec{relay: true, fast: issuer.config(), links: []*Node{plain}})
+	end := o.start(onionNodeSpec{maxPeers: 2, links: []*Node{plain, fast}})
+	waitForOnionKeys(t, end, plain, fast)
+	for range 3 {
+		address, err := end.OpenOnionRendezvous(OnionRendezvousOptions{}, 10*time.Second)
+		if err != nil {
+			t.Fatalf("OpenOnionRendezvous: %v", err)
+		}
+		parsed, _ := parseRendezvousAddress(address)
+		if parsed.relay != onionID(fast) {
+			t.Fatal("the rendezvous waits at a plain relay while a fast one is known")
+		}
+		end.CloseOnionRendezvous(address)
+	}
+}
