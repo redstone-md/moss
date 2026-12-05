@@ -97,6 +97,29 @@ func TestOnlyARelayItsIssuerCertifiedCountsAsFast(t *testing.T) {
 	}
 }
 
+func TestTheAuthorityAndACertificateComeFromConfigJSON(t *testing.T) {
+	issuer := newFastIssuer(t)
+	relay := issuer.relaySpec(t, issuer.certified)
+	raw, _ := json.Marshal(map[string]any{
+		"onion_fast_authority": issuer.pin(),
+		"onion_relay":          map[string]any{"enabled": true, "fast": relay.fast},
+	})
+	cfg := isolatedTestConfig("fast-cert-json")
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.OnionFastAuthority != issuer.pin() || cfg.OnionRelay.Fast.Certificate != relay.fast.Certificate {
+		t.Fatalf("config JSON lost the authority or the certificate: %+v", cfg.OnionRelay.Fast)
+	}
+	if _, err := NewNodeWithIdentity("mesh-onion", nil, cfg, relay.identity); err != nil {
+		t.Fatalf("a node with both did not build: %v", err)
+	}
+	cfg.OnionFastAuthority = "AAAA"
+	if _, err := NewNode("mesh-onion", nil, cfg); err == nil {
+		t.Fatal("a node built with an authority that is no Ed25519 key")
+	}
+}
+
 // The issuer's tooling (mosh-wake src/fast-relay-cert.ts) wrote this one.
 func TestACertificateTheIssuersToolingWroteVerifies(t *testing.T) {
 	raw, err := os.ReadFile("testdata/mosh-wake-fast-cert.json")
