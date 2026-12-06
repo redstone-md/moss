@@ -70,7 +70,7 @@ func (n *Node) sendRelayFrame(sessionID string, data []byte) bool {
 		return false
 	}
 	if len(data) > relayDatagramPayloadBytes {
-		viaPeer = n.preferRelayStream(viaPeer)
+		viaPeer = n.preferRelayStream(viaPeer, n.config.HandshakeTimeout())
 		if viaPeer == nil || viaPeer.relayed {
 			return false
 		}

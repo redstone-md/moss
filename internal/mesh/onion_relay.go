@@ -205,13 +205,13 @@ func (n *Node) dialAndForwardOnion(prev *peerConn, prevLeg, next string, env gos
 // preferOnionStream moves the session with peerID to a stream carrier when
 // it rides datagrams: an onion envelope is about 3 KB, more than one
 // datagram carries safely across paths that drop IP fragments. It blocks for
-// at most one handshake and retries a peer at most once a minute.
-func (n *Node) preferOnionStream(peerID string) {
+// at most timeout and retries a peer at most once a minute.
+func (n *Node) preferOnionStream(peerID string, timeout time.Duration) {
 	n.mu.RLock()
 	peer := n.peers[peerID]
 	n.mu.RUnlock()
-	if peer != nil && !peer.relayed {
-		n.preferRelayStream(peer)
+	if peer != nil && !peer.relayed && timeout > 0 {
+		n.preferRelayStream(peer, timeout)
 	}
 }
 
@@ -228,7 +228,7 @@ func (n *Node) preferOnionStreamLater(peerID string) {
 	case n.onion.dials <- struct{}{}:
 		go func() {
 			defer func() { <-n.onion.dials }()
-			n.preferRelayStream(peer)
+			n.preferRelayStream(peer, n.config.HandshakeTimeout())
 		}()
 	default:
 	}
