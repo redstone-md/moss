@@ -1,6 +1,7 @@
 package mesh
 
 import (
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
 	"sync"
@@ -26,6 +27,9 @@ type onionState struct {
 	directory *onionDirectory
 	// fast is set on a fast relay, from the node's config only.
 	fast *fastRelay
+	// fastAuthority is the pinned key that certifies fast relays; nil
+	// trusts none.
+	fastAuthority ed25519.PublicKey
 
 	mu        sync.Mutex
 	relay     OnionRelayConfig
@@ -71,7 +75,7 @@ type onionTapEvent struct {
 	peeled []byte
 }
 
-func newOnionState(seed []byte, relay OnionRelayConfig) (*onionState, error) {
+func newOnionState(seed []byte, relay OnionRelayConfig, fastAuthority string) (*onionState, error) {
 	if err := relay.check(); err != nil {
 		return nil, err
 	}
@@ -83,17 +87,22 @@ func newOnionState(seed []byte, relay OnionRelayConfig) (*onionState, error) {
 	if err != nil {
 		return nil, err
 	}
+	authority, err := parseFastAuthority(fastAuthority)
+	if err != nil {
+		return nil, err
+	}
 	state := &onionState{
-		key:        key,
-		fast:       fast,
-		dials:      make(chan struct{}, onionDialSlots),
-		directory:  newOnionDirectory(),
-		routes:     make(map[string]*onionRoute),
-		sent:       newLegTable[*onionSent](onionLegWindow),
-		forwarded:  newLegTable[*onionForward](onionLegWindow),
-		rendezvous: make(map[string]*onionRendezvous),
-		mailboxes:  newLegTable[*onionMailbox](onionMailboxLimit),
-		acks:       make(map[string]chan byte),
+		key:           key,
+		fast:          fast,
+		fastAuthority: authority,
+		dials:         make(chan struct{}, onionDialSlots),
+		directory:     newOnionDirectory(),
+		routes:        make(map[string]*onionRoute),
+		sent:          newLegTable[*onionSent](onionLegWindow),
+		forwarded:     newLegTable[*onionForward](onionLegWindow),
+		rendezvous:    make(map[string]*onionRendezvous),
+		mailboxes:     newLegTable[*onionMailbox](onionMailboxLimit),
+		acks:          make(map[string]chan byte),
 	}
 	state.setRelay(relay)
 	return state, nil

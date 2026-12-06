@@ -13,7 +13,7 @@ import (
 func signedAs(node *Node, peerID string) onionAdvert {
 	advert := node.onion.localAdvert()
 	advert.peerID = peerID
-	advert.signature = node.identity.Sign(onionAdvertPayload(advert.peerID, advert.key, advert.relay, advert.fastIssuer, advert.operator, advert.issued))
+	advert.signature = node.identity.Sign(onionAdvertPayload(advert.peerID, advert.key, advert.relay, advert.fastIssuer, advert.fastCert, advert.operator, advert.issued))
 	return advert
 }
 

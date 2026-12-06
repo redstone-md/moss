@@ -52,7 +52,10 @@ resolved them must keep resolving them.
   (`pass_kbps`) apart from its shared one, and is used only by relays that
   advertise the tokens' issuer. `Moss_OpenOnionFastRendezvous` waits at
   such a relay, drawn at random; without tokens fast adverts are ignored.
-  The onion advert label is now v3.
+  A relay counts as fast only with a certificate from the fast relay
+  authority the client pins (`onion_relay.fast.certificate`,
+  `onion_fast_authority`), so no relay can make itself one.
+  The onion advert label is now v4.
 - **Masq (the peer-to-peer uTLS Chrome masquerade) is now on by default —
   opt-out, not opt-in.** `mesh.DefaultConfig()` returns
   `MasqConfig{Enabled: true, CoverSNI: "en.wikipedia.org"}`, so every direct

@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	mcrypto "github.com/redstone-md/moss/internal/crypto"
 )
 
 // onionNet is a loopback network for onion tests. Every node is started on
@@ -29,6 +31,10 @@ type onionNodeSpec struct {
 	maxPeers int
 	links    []*Node
 	fast     *FastRelayConfig
+	// identity is the node's own; a fresh one when nil.
+	identity *mcrypto.Identity
+	// authority is the fast relay authority the node pins.
+	authority string
 }
 
 func (o *onionNet) start(spec onionNodeSpec) *Node {
@@ -36,13 +42,14 @@ func (o *onionNet) start(spec onionNodeSpec) *Node {
 	cfg := isolatedTestConfig(o.network)
 	cfg.GossipSub.HeartbeatMS = 50
 	cfg.OnionRelay = OnionRelayConfig{Enabled: spec.relay, MaxBandwidthKBPS: spec.limitKiB, Operator: spec.operator, Fast: spec.fast}
+	cfg.OnionFastAuthority = spec.authority
 	if spec.maxPeers > 0 {
 		cfg.MaxPeers = spec.maxPeers
 	}
 	for _, link := range spec.links {
 		cfg.StaticPeers = append(cfg.StaticPeers, net.JoinHostPort("127.0.0.1", strconv.Itoa(link.ListenPort())))
 	}
-	node, err := NewNode("mesh-onion", nil, cfg)
+	node, err := NewNodeWithIdentity("mesh-onion", nil, cfg, spec.identity)
 	if err != nil {
 		o.t.Fatalf("NewNode: %v", err)
 	}

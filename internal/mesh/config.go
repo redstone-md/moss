@@ -110,6 +110,10 @@ type Config struct {
 	// never advertises itself as a relay. Sending over onion routes and
 	// receiving at the end of one need no consent.
 	OnionRelay OnionRelayConfig `json:"onion_relay"`
+	// OnionFastAuthority pins the key, base64 Ed25519, that certifies fast
+	// relays: an advert counts as fast only with that key's certificate for
+	// the relay and the issuer it names. Empty trusts no fast relay.
+	OnionFastAuthority string `json:"onion_fast_authority,omitempty"`
 	// MasqConfig carries direct peer connections inside Chrome-shaped TLS
 	// masquerading: every TCP dial and listener accept is carried inside
 	// a uTLS stream whose ClientHello carries the Chrome fingerprint
@@ -153,11 +157,16 @@ type OnionRelayConfig struct {
 // spends a token here gets PassKBPS KiB/s (zero means the default) apart
 // from the relay's shared budget. SpentPath keeps spent tokens across
 // restarts; empty keeps them in memory only.
+//
+// Certificate, base64, is the fast relay authority's word that this node
+// redeems the issuer's tokens (see Config.OnionFastAuthority). The relay
+// advertises it; clients treat a relay without a valid one as plain.
 type FastRelayConfig struct {
-	IssuerKey  string `json:"issuer_key"`
-	IssuerName string `json:"issuer_name"`
-	PassKBPS   int    `json:"pass_kbps,omitempty"`
-	SpentPath  string `json:"spent_path,omitempty"`
+	IssuerKey   string `json:"issuer_key"`
+	IssuerName  string `json:"issuer_name"`
+	PassKBPS    int    `json:"pass_kbps,omitempty"`
+	SpentPath   string `json:"spent_path,omitempty"`
+	Certificate string `json:"certificate,omitempty"`
 }
 
 // defaultOnionRelayKBPS is the forwarding budget of a relay whose owner

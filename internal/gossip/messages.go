@@ -127,10 +127,12 @@ type Envelope struct {
 	// AdvertisedOnionKey, AdvertisedOnionRelay, AdvertisedOnionFastIssuer
 	// and AdvertisedOnionOperator are the payload of a TypeOnionAdvert.
 	// AdvertisedOnionFastIssuer is the key id of the Privacy Pass issuer
-	// whose tokens a fast relay takes, empty for any other relay.
+	// whose tokens a fast relay takes, empty for any other relay, and
+	// AdvertisedOnionFastCert the fast relay authority's certificate of it.
 	AdvertisedOnionKey        []byte `json:"advertised_onion_key,omitempty"`
 	AdvertisedOnionRelay      bool   `json:"advertised_onion_relay,omitempty"`
 	AdvertisedOnionFastIssuer []byte `json:"advertised_onion_fast_issuer,omitempty"`
+	AdvertisedOnionFastCert   []byte `json:"advertised_onion_fast_cert,omitempty"`
 	AdvertisedOnionOperator   string `json:"advertised_onion_operator,omitempty"`
 	Reachable                 bool   `json:"reachable,omitempty"`
 	// Signature is the sender's Ed25519 signature over the envelope's

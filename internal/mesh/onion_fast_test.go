@@ -2,6 +2,7 @@ package mesh
 
 import (
 	"crypto"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -23,10 +24,12 @@ const fastIssuerName = "fast.test"
 
 // fastIssuer stands in for the token issuer: a blind RSA signature unblinds
 // to a plain RSASSA-PSS signature, so signing the token input directly
-// yields exactly the token a client would hold.
+// yields exactly the token a client would hold. Its authority certifies the
+// relays that redeem its tokens.
 type fastIssuer struct {
-	key     *rsa.PrivateKey
-	encoded []byte
+	key       *rsa.PrivateKey
+	encoded   []byte
+	authority ed25519.PrivateKey
 }
 
 func newFastIssuer(t *testing.T) *fastIssuer {
@@ -35,7 +38,7 @@ func newFastIssuer(t *testing.T) *fastIssuer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &fastIssuer{key: key, encoded: encodeIssuerKey(t, &key.PublicKey)}
+	return &fastIssuer{key: key, encoded: encodeIssuerKey(t, &key.PublicKey), authority: newFastAuthority(t)}
 }
 
 // encodeIssuerKey encodes key the way RFC 9578 §8.2.2 does, reusing the
@@ -101,12 +104,15 @@ const sharedBudgetKiB = 16
 func newFastNet(t *testing.T, issuer *fastIssuer) fastNet {
 	o := newOnionNet(t)
 	var f fastNet
-	spec := onionNodeSpec{relay: true, limitKiB: sharedBudgetKiB, fast: issuer.config()}
-	f.callerRelay = o.start(spec)
-	spec.links = []*Node{f.callerRelay}
-	f.calleeRelay = o.start(spec)
-	f.caller = o.start(onionNodeSpec{maxPeers: 1, links: []*Node{f.callerRelay}})
-	f.callee = o.start(onionNodeSpec{maxPeers: 1, links: []*Node{f.calleeRelay}})
+	relay := func(links ...*Node) *Node {
+		spec := issuer.relaySpec(t, issuer.certified, links...)
+		spec.limitKiB = sharedBudgetKiB
+		return o.start(spec)
+	}
+	f.callerRelay = relay()
+	f.calleeRelay = relay(f.callerRelay)
+	f.caller = o.start(onionNodeSpec{maxPeers: 1, links: []*Node{f.callerRelay}, authority: issuer.pin()})
+	f.callee = o.start(onionNodeSpec{maxPeers: 1, links: []*Node{f.calleeRelay}, authority: issuer.pin()})
 	waitForOnionKeys(t, f.caller, f.callerRelay, f.calleeRelay)
 	waitForOnionKeys(t, f.callee, f.callerRelay, f.calleeRelay)
 	var err error
@@ -217,8 +223,8 @@ func TestATokenHoldersRendezvousWaitsAtAFastRelay(t *testing.T) {
 	issuer := newFastIssuer(t)
 	o := newOnionNet(t)
 	plain := o.start(onionNodeSpec{relay: true})
-	fast := o.start(onionNodeSpec{relay: true, fast: issuer.config(), links: []*Node{plain}})
-	end := o.start(onionNodeSpec{maxPeers: 2, links: []*Node{plain, fast}})
+	fast := o.start(issuer.relaySpec(t, issuer.certified, plain))
+	end := o.start(onionNodeSpec{maxPeers: 2, links: []*Node{plain, fast}, authority: issuer.pin()})
 	waitForOnionKeys(t, end, plain, fast)
 	for range 3 {
 		address, err := end.OpenOnionRendezvous(OnionRendezvousOptions{FastIssuer: issuer.keyID()}, 10*time.Second)
@@ -247,10 +253,11 @@ func firstRelays(end *Node, fastIssuer []byte, draws int) map[string]int {
 
 func TestAFastAdvertForAnotherIssuerGetsNoPreference(t *testing.T) {
 	pinned, rogue := newFastIssuer(t), newFastIssuer(t)
+	rogue.authority = pinned.authority
 	o := newOnionNet(t)
 	plain := o.start(onionNodeSpec{relay: true})
-	claimed := o.start(onionNodeSpec{relay: true, fast: rogue.config(), links: []*Node{plain}})
-	end := o.start(onionNodeSpec{maxPeers: 2, links: []*Node{plain, claimed}})
+	claimed := o.start(rogue.relaySpec(t, rogue.certified, plain))
+	end := o.start(onionNodeSpec{maxPeers: 2, links: []*Node{plain, claimed}, authority: pinned.pin()})
 	waitForOnionKeys(t, end, plain, claimed)
 
 	first := firstRelays(end, pinned.keyID(), 64)
@@ -269,8 +276,8 @@ func TestATokenlessRendezvousIgnoresFastAdverts(t *testing.T) {
 	issuer := newFastIssuer(t)
 	o := newOnionNet(t)
 	plain := o.start(onionNodeSpec{relay: true})
-	fast := o.start(onionNodeSpec{relay: true, fast: issuer.config(), links: []*Node{plain}})
-	end := o.start(onionNodeSpec{maxPeers: 2, links: []*Node{plain, fast}})
+	fast := o.start(issuer.relaySpec(t, issuer.certified, plain))
+	end := o.start(onionNodeSpec{maxPeers: 2, links: []*Node{plain, fast}, authority: issuer.pin()})
 	waitForOnionKeys(t, end, plain, fast)
 
 	first := firstRelays(end, nil, 64)
