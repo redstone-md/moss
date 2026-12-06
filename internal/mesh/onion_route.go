@@ -139,7 +139,7 @@ func (n *Node) openOnionRoute(target string, opts OnionRouteOptions, timeout tim
 	if !n.tryDirectConnect(route.relays[0], timeout) {
 		return &OnionHopError{Hop: 1, Relays: len(route.relays), Reason: OnionHopUnreachable}
 	}
-	n.preferOnionStream(route.relays[0])
+	n.preferOnionStream(route.relays[0], time.Until(deadline))
 	done := make(chan error, 1)
 	if err := n.sendOnionPacket(route, n.onionExit(onionKindProbe, target, nil), done); err != nil {
 		return err
