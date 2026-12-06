@@ -197,6 +197,16 @@ Notes:
   traffic; leave it out (off) unless the owner opted in, and never set it on
   a phone. Sending over onion routes needs no consent. See `API.md`, Onion
   Routes.
+- `onion_fast_authority` (base64 Ed25519 public key) is the fast relay
+  authority a client pins: a relay counts as fast only with that key's
+  certificate. Ship the same key in every client of one network; leave it
+  out to trust no fast relay. A malformed key fails `Moss_Init`.
+- `onion_relay.fast` turns a consenting relay into a fast relay. Only the
+  operator of such a relay sets it, with the token issuer's key and name,
+  the authority's certificate for this relay, and a `spent_path` that
+  survives restarts. Its `onion_relay.max_bandwidth_kbps` caps all onion
+  traffic, tokened routes included, so set it above one pass (`pass_kbps`,
+  1024 by default). See `API.md`, Fast relays.
 
 ## Packaging by Platform
 

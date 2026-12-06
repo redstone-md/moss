@@ -184,6 +184,12 @@ seeing both ends. They are not a mixnet:
   that want one set across their relays must share it. A pass is named by
   a random id in every packet, which ties the packets of one route together
   at that relay, as the route's timing already does.
+- **Fast relay capacity.** A fast relay holds at most 1024 passes at once
+  and forgets one idle for 2 minutes; while all are taken it refuses new
+  tokened routes as over its limit, without spending their tokens. Its spent
+  set holds about 4 million nonces (1<<22, 128 MiB of file at most) and then
+  refuses every token, spent or not, until the issuer key changes; issuers
+  rotate keys well before that.
 
 ### TUN fragmentation edge cases
 
