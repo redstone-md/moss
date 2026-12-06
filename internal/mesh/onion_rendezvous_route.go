@@ -30,7 +30,7 @@ func (n *Node) openOnionRendezvousRoute(local, remote string, opts OnionRouteOpt
 	if err != nil {
 		return err
 	}
-	rendezvous := n.onion.rendezvousAt(localAddress.mailbox)
+	rendezvous := n.onion.rendezvous.at(localAddress.mailbox)
 	if rendezvous == nil {
 		return fmt.Errorf("%w: this node holds no rendezvous at %s", ErrOnionNoRoute, shortPeerID(localAddress.mailbox))
 	}

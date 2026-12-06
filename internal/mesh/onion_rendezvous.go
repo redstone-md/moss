@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/redstone-md/moss/internal/gossip"
@@ -157,7 +158,7 @@ func (n *Node) openOnionRendezvous(opts OnionRendezvousOptions, timeout time.Dur
 			return "", err
 		}
 		if n.registerMailbox(rendezvous, time.Until(deadline)) {
-			n.onion.keepRendezvous(rendezvous)
+			n.onion.rendezvous.keep(rendezvous)
 			return rendezvous.address.String(), nil
 		}
 	}
@@ -169,7 +170,7 @@ func (n *Node) openOnionRendezvous(opts OnionRendezvousOptions, timeout time.Dur
 // newer mailboxes need the room.
 func (n *Node) CloseOnionRendezvous(address string) {
 	if parsed, err := parseRendezvousAddress(address); err == nil {
-		n.onion.dropRendezvous(parsed.mailbox)
+		n.onion.rendezvous.drop(parsed.mailbox)
 	}
 }
 
@@ -186,7 +187,7 @@ func (n *Node) rendezvousRelays(avoid *rendezvousAddress, distinct bool, fastIss
 	ordered := n.consentingRelays(directory, func(id string, advert onionAdvert) bool {
 		return avoid != nil && (id == avoid.relay || (distinct && advert.operatorOf() == avoidOperator))
 	})
-	if guard := n.onion.currentGuard(); slices.Contains(ordered, guard) {
+	if guard := n.onion.rendezvous.currentGuard(); slices.Contains(ordered, guard) {
 		ordered = slices.Concat([]string{guard}, slices.DeleteFunc(ordered, func(id string) bool { return id == guard }))
 	}
 	if fastIssuer == nil {
@@ -207,8 +208,8 @@ func (n *Node) registerMailbox(rendezvous *onionRendezvous, timeout time.Duratio
 		return false
 	}
 	request := newLegID()
-	answer := n.onion.awaitMailboxAck(request)
-	defer n.onion.forgetMailboxAck(request)
+	answer := n.onion.rendezvous.awaitAck(request)
+	defer n.onion.rendezvous.forgetAck(request)
 	env := gossip.Envelope{
 		Type:      gossip.TypeOnionMailbox,
 		RequestID: request,
@@ -255,7 +256,7 @@ func mailboxRegistrationSize(env gossip.Envelope) int {
 
 func (n *Node) handleOnionMailboxAck(env gossip.Envelope) {
 	if len(env.Payload) == 1 {
-		n.onion.answerMailbox(env.RequestID, env.Payload[0])
+		n.onion.rendezvous.answer(env.RequestID, env.Payload[0])
 	}
 }
 
@@ -272,4 +273,70 @@ func (n *Node) mailboxOwner(mailbox string) *peerConn {
 		return nil
 	}
 	return current
+}
+
+// rendezvousEnds is what this node holds as an end of rendezvous: its
+// mailboxes by id, the guard relay the last one waited at, and the answers
+// its registrations wait for. It has its own lock.
+type rendezvousEnds struct {
+	mu    sync.Mutex
+	held  map[string]*onionRendezvous
+	guard string
+	acks  map[string]chan byte
+}
+
+func newRendezvousEnds() *rendezvousEnds {
+	return &rendezvousEnds{held: make(map[string]*onionRendezvous), acks: make(map[string]chan byte)}
+}
+
+// keep holds rendezvous and makes its relay the guard.
+func (e *rendezvousEnds) keep(rendezvous *onionRendezvous) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.held[rendezvous.address.mailbox] = rendezvous
+	e.guard = rendezvous.address.relay
+}
+
+func (e *rendezvousEnds) drop(mailbox string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.held, mailbox)
+}
+
+func (e *rendezvousEnds) at(mailbox string) *onionRendezvous {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.held[mailbox]
+}
+
+func (e *rendezvousEnds) currentGuard() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.guard
+}
+
+func (e *rendezvousEnds) awaitAck(request string) chan byte {
+	answer := make(chan byte, 1)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.acks[request] = answer
+	return answer
+}
+
+func (e *rendezvousEnds) forgetAck(request string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.acks, request)
+}
+
+func (e *rendezvousEnds) answer(request string, code byte) {
+	e.mu.Lock()
+	answer := e.acks[request]
+	e.mu.Unlock()
+	if answer != nil {
+		select {
+		case answer <- code:
+		default:
+		}
+	}
 }

@@ -69,7 +69,7 @@ func (n *Node) handleMailboxPacket(peer *peerConn, env gossip.Envelope) {
 	if !isOnionPacket(peer, env) {
 		return
 	}
-	rendezvous := n.onion.rendezvousAt(env.Mailbox)
+	rendezvous := n.onion.rendezvous.at(env.Mailbox)
 	if rendezvous == nil || rendezvous.address.relay != peer.id {
 		return
 	}
