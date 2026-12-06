@@ -1,6 +1,7 @@
 package mesh
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -22,5 +23,19 @@ func TestOnionAdvertRefusesAnotherSpellingOfItsPeerID(t *testing.T) {
 	}
 	if _, ok := onionAdvertFromEnvelope(signedAs(node, strings.ToUpper(id)).envelope()); ok {
 		t.Fatal("an advert under an uppercase spelling of the id was accepted")
+	}
+}
+
+func TestOnionDirectoryOffersARefreshedAdvertAmongTheNewest(t *testing.T) {
+	directory := newOnionDirectory()
+	directory.learn(onionAdvert{peerID: "refreshed", issued: 1})
+	for i := range onionAdvertSnapshotCap {
+		directory.learn(onionAdvert{peerID: "other-" + strconv.Itoa(i), issued: 1})
+	}
+	directory.learn(onionAdvert{peerID: "refreshed", issued: 2})
+
+	newest := directory.newest(onionAdvertSnapshotCap)
+	if len(newest) == 0 || newest[0].peerID != "refreshed" || newest[0].issued != 2 {
+		t.Fatalf("newest = %v, want the refreshed advert first", newest)
 	}
 }
