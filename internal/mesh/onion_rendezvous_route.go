@@ -49,7 +49,7 @@ func (n *Node) buildRendezvousRoute(local *onionRendezvous, remote rendezvousAdd
 	}
 	directory := n.onion.directory.snapshot()
 	if opts.DistinctOperators {
-		if err := checkDistinctOperators(directory, ends); err != nil {
+		if err := directory.checkDistinct(ends); err != nil {
 			return nil, err
 		}
 	}

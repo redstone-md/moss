@@ -137,10 +137,15 @@ func (d *onionDirectory) learn(advert onionAdvert) bool {
 	return true
 }
 
-func (d *onionDirectory) snapshot() map[string]onionAdvert {
+// onionAdverts is a snapshot of the directory: the adverts it held, by peer
+// id. Routes are built from one snapshot, so every choice sees the same
+// adverts.
+type onionAdverts map[string]onionAdvert
+
+func (d *onionDirectory) snapshot() onionAdverts {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	entries := make(map[string]onionAdvert, len(d.adverts))
+	entries := make(onionAdverts, len(d.adverts))
 	for id, advert := range d.adverts {
 		entries[id] = advert
 	}
@@ -218,47 +223,78 @@ func (n *Node) announceOnionAdvert() {
 	n.broadcastToAll(advert.envelope(), "")
 }
 
+// relays lists, shuffled, the consenting relays skip does not name.
+func (a onionAdverts) relays(skip func(id string, advert onionAdvert) bool) []string {
+	var ids []string
+	for id, advert := range a {
+		if advert.Relay && !skip(id, advert) {
+			ids = append(ids, id)
+		}
+	}
+	shuffleIDs(ids)
+	return ids
+}
+
+func shuffleIDs(ids []string) {
+	rand.Shuffle(len(ids), func(i, j int) { ids[i], ids[j] = ids[j], ids[i] })
+}
+
+// operatorOf names who runs id by its advert, or id itself when unknown.
+func (a onionAdverts) operatorOf(id string) string {
+	if advert, ok := a[id]; ok {
+		return advert.operatorOf()
+	}
+	return onionAdvert{peerID: id}.operatorOf()
+}
+
+// checkDistinct refuses a route on which two of ids share an operator.
+func (a onionAdverts) checkDistinct(ids []string) error {
+	seen := make(map[string]string, len(ids))
+	for _, id := range ids {
+		operator := a.operatorOf(id)
+		if other, taken := seen[operator]; taken {
+			return fmt.Errorf("%w: %s and %s share an operator", ErrOnionNoRoute, shortPeerID(other), shortPeerID(id))
+		}
+		seen[operator] = id
+	}
+	return nil
+}
+
 // consentingRelays lists the consenting relays in directory other than
-// this node and those skip names, relays this node holds a session with
-// first, each group shuffled: such a relay learns nothing new from this
+// this node and those skip names, in random order but relays this node
+// holds a session with first: such a relay learns nothing new from this
 // node's address.
-func (n *Node) consentingRelays(directory map[string]onionAdvert, skip func(id string, advert onionAdvert) bool) []string {
+func (n *Node) consentingRelays(directory onionAdverts, skip func(id string, advert onionAdvert) bool) []string {
+	local := n.localPeerID()
 	var connected, others []string
-	for id, advert := range directory {
-		switch {
-		case !advert.Relay || id == n.localPeerID() || skip(id, advert):
-		case n.directPeerConnected(id):
+	for _, id := range directory.relays(func(id string, advert onionAdvert) bool { return id == local || skip(id, advert) }) {
+		if n.directPeerConnected(id) {
 			connected = append(connected, id)
-		default:
+		} else {
 			others = append(others, id)
 		}
 	}
-	shuffleIDs(connected)
-	shuffleIDs(others)
 	return slices.Concat(connected, others)
 }
 
 // pickMiddleRelays draws count consenting relays that are neither this node
 // nor one of taken, with distinct set of no operator already on the route or
 // drawn before, and with fastIssuer set only fast relays for its tokens.
-func (n *Node) pickMiddleRelays(directory map[string]onionAdvert, count int, taken []string, distinct bool, fastIssuer []byte) ([]string, error) {
+func (n *Node) pickMiddleRelays(directory onionAdverts, count int, taken []string, distinct bool, fastIssuer []byte) ([]string, error) {
 	if count == 0 {
 		return nil, nil
 	}
 	operators := map[string]bool{}
 	for _, id := range taken {
-		operators[operatorIn(directory, id)] = true
+		operators[directory.operatorOf(id)] = true
 	}
-	var candidates []string
-	for id, advert := range directory {
-		if advert.Relay && (fastIssuer == nil || advert.fastFor(fastIssuer)) && id != n.localPeerID() && !slices.Contains(taken, id) {
-			candidates = append(candidates, id)
-		}
-	}
-	shuffleIDs(candidates)
+	local := n.localPeerID()
+	candidates := directory.relays(func(id string, advert onionAdvert) bool {
+		return id == local || slices.Contains(taken, id) || (fastIssuer != nil && !advert.fastFor(fastIssuer))
+	})
 	var picked []string
 	for _, id := range candidates {
-		operator := directory[id].operatorOf()
+		operator := directory.operatorOf(id)
 		if distinct && operators[operator] {
 			continue
 		}
@@ -268,30 +304,4 @@ func (n *Node) pickMiddleRelays(directory map[string]onionAdvert, count int, tak
 		}
 	}
 	return nil, fmt.Errorf("%w: %d more consenting relays needed, %d qualify", ErrOnionNoRoute, count, len(picked))
-}
-
-// checkDistinctOperators refuses a route on which two of ids share an
-// operator.
-func checkDistinctOperators(directory map[string]onionAdvert, ids []string) error {
-	seen := make(map[string]string, len(ids))
-	for _, id := range ids {
-		operator := operatorIn(directory, id)
-		if other, taken := seen[operator]; taken {
-			return fmt.Errorf("%w: %s and %s share an operator", ErrOnionNoRoute, shortPeerID(other), shortPeerID(id))
-		}
-		seen[operator] = id
-	}
-	return nil
-}
-
-func shuffleIDs(ids []string) {
-	rand.Shuffle(len(ids), func(i, j int) { ids[i], ids[j] = ids[j], ids[i] })
-}
-
-// operatorIn names who runs id by its advert, or id itself when unknown.
-func operatorIn(directory map[string]onionAdvert, id string) string {
-	if advert, ok := directory[id]; ok {
-		return advert.operatorOf()
-	}
-	return onionAdvert{peerID: id}.operatorOf()
 }

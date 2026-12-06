@@ -277,7 +277,7 @@ func (n *Node) buildOnionRoute(target string, opts OnionRouteOptions) (*onionRou
 		return nil, err
 	}
 	if opts.DistinctOperators {
-		if err := checkDistinctOperators(directory, append(slices.Clone(relays), target)); err != nil {
+		if err := directory.checkDistinct(append(slices.Clone(relays), target)); err != nil {
 			return nil, err
 		}
 	}
@@ -286,7 +286,7 @@ func (n *Node) buildOnionRoute(target string, opts OnionRouteOptions) (*onionRou
 
 // newOnionRoute is a route to target through relays, sealed for the onion
 // key directory holds for each relay and for targetKey last.
-func newOnionRoute(directory map[string]onionAdvert, target string, relays []string, targetKey []byte) (*onionRoute, error) {
+func newOnionRoute(directory onionAdverts, target string, relays []string, targetKey []byte) (*onionRoute, error) {
 	route := &onionRoute{target: target, relays: relays, keys: make([][]byte, 0, len(relays)+1)}
 	for _, relay := range relays {
 		advert, ok := directory[relay]
@@ -334,12 +334,12 @@ func (n *Node) checkOnionRelays(target string, relays []string) error {
 // sender's address is shown to as few relays as possible; the rest are drawn
 // from all other consenting relays alike. With DistinctOperators none shares
 // an operator with the target or another relay.
-func (n *Node) pickOnionRelays(target string, opts OnionRouteOptions, directory map[string]onionAdvert) ([]string, error) {
+func (n *Node) pickOnionRelays(target string, opts OnionRouteOptions, directory onionAdverts) ([]string, error) {
 	hops, err := opts.relayCount()
 	if err != nil {
 		return nil, err
 	}
-	targetOperator := operatorIn(directory, target)
+	targetOperator := directory.operatorOf(target)
 	candidates := n.consentingRelays(directory, func(id string, advert onionAdvert) bool {
 		return id == target || (opts.DistinctOperators && advert.operatorOf() == targetOperator)
 	})

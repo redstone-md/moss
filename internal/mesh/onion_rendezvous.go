@@ -181,7 +181,7 @@ func (n *Node) rendezvousRelays(avoid *rendezvousAddress, distinct bool, fastIss
 	directory := n.onion.directory.snapshot()
 	avoidOperator := ""
 	if avoid != nil && distinct {
-		avoidOperator = operatorIn(directory, avoid.relay)
+		avoidOperator = directory.operatorOf(avoid.relay)
 	}
 	ordered := n.consentingRelays(directory, func(id string, advert onionAdvert) bool {
 		return avoid != nil && (id == avoid.relay || (distinct && advert.operatorOf() == avoidOperator))

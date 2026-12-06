@@ -50,7 +50,7 @@ func newFastRoute(tokens [][]byte) (*fastRoute, error) {
 
 // fastRouteThrough prepares a route over relays that spends tokens, one per
 // relay in order, when every relay advertises it redeems the tokens' issuer.
-func fastRouteThrough(directory map[string]onionAdvert, relays []string, tokens [][]byte) (*fastRoute, error) {
+func fastRouteThrough(directory onionAdverts, relays []string, tokens [][]byte) (*fastRoute, error) {
 	if len(tokens) != len(relays) {
 		return nil, fmt.Errorf("%w: %d tokens for %d relays", ErrOnionNoRoute, len(tokens), len(relays))
 	}
