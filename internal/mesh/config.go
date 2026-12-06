@@ -142,8 +142,10 @@ type Config struct {
 //
 // Fast, when set, makes the relay a fast relay: it advertises so and gives a
 // route that redeems a token of the pinned issuer a pass of its own, inside
-// MaxBandwidthKBPS. A fast relay needs a MaxBandwidthKBPS above one pass's
-// budget, and its untokened routes share that same limit.
+// MaxBandwidthKBPS. A call holds two passes at each relay of its route, one
+// per direction, so a fast relay needs a MaxBandwidthKBPS of at least two
+// passes for every call it should carry at full rate; its untokened routes
+// share that same limit.
 type OnionRelayConfig struct {
 	Enabled          bool             `json:"enabled"`
 	MaxBandwidthKBPS int              `json:"max_bandwidth_kbps"`

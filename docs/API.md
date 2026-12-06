@@ -449,8 +449,10 @@ replaces any previous route to the peer.
 - A route to a node id shows the sender that id, which any node can dial.
   Two ends that must stay hidden from each other meet at rendezvous instead
   (below).
-- `relays`, when not `NULL` or empty, names the relays instead, as
-  comma-separated hex ids in route order (2 or 3, distinct, neither end).
+- `relays`, when not `NULL` or empty, names the relays, as comma-separated
+  hex ids in route order (2 or 3, distinct, neither end); a nonzero `hops`
+  must then match their count, or the call fails with
+  `MOSS_ERR_CONFIG_INVALID`.
   Each needs a known onion key. The relay itself enforces consent, so naming
   a node that did not opt in yields `MOSS_ERR_ONION_HOP_FAILED`.
 
@@ -605,8 +607,10 @@ order. The probe carries each relay's token in that relay's layer with a
 random pass id; the relay verifies the token, spends it once, and carries
 every later packet naming that pass on `pass_kbps` (KiB/s, 1024 when zero).
 The pass sits inside the relay owner's `max_bandwidth_kbps`, which caps all
-onion traffic the relay forwards, tokened or not; a fast relay needs it set
-above one pass. A relay whose owner limit is spent, or whose table of
+onion traffic the relay forwards, tokened or not. A call holds two passes at
+each of its relays, one per direction, so a fast relay needs at least two
+passes of `max_bandwidth_kbps` (2048 at the default) for every call it
+should carry at full rate. A relay whose owner limit is spent, or whose table of
 passes is full, fails the hop with `over its bandwidth limit` before it
 spends the token. A replayed token, one of another issuer, or a
 pass the relay no longer holds (idle for 2 minutes, or the relay restarted)

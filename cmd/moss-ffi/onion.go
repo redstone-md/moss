@@ -28,8 +28,8 @@ func Moss_SetOnionRelay(handle C.MossHandle, enabled C.int32_t, maxBandwidthKBPS
 
 // Moss_OpenOnionRoute builds and confirms an onion route to peerID. hops is
 // the relay count (0 for the default of 2, at most 3); relays, when not NULL
-// or empty, names them instead as comma-separated hex ids in route order. It
-// blocks for up to timeoutMS.
+// or empty, names them as comma-separated hex ids in route order, and a
+// nonzero hops must then match their count. It blocks for up to timeoutMS.
 //
 //export Moss_OpenOnionRoute
 func Moss_OpenOnionRoute(handle C.MossHandle, peerID *C.char, hops C.int32_t, relays *C.char, timeoutMS C.int32_t) C.int32_t {

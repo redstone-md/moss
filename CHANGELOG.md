@@ -43,6 +43,12 @@ resolved them must keep resolving them.
   (`MOSS_ERR_CONFIG_INVALID`) and the reason in `Moss_LastError`. Go hosts
   pin the fast relay authority with `Config.OnionFastAuthority`.
 
+### Changed
+- **Mailbox envelopes name their mailbox in its own field.** Mailbox
+  registrations and the packets a relay passes down to a mailbox carry its id
+  in `mailbox` instead of `advertised_peer_id`. Relays and clients of the
+  two layouts do not reach each other's mailboxes, so they move together.
+
 
 ## [0.8.32] - 2026-09-16
 
@@ -69,10 +75,6 @@ resolved them must keep resolving them.
   way round, so relays and clients move together. Operator tags stay
   self-declared: one party running several untagged relays still counts as
   several operators.
-- **Mailbox envelopes name their mailbox in its own field.** Mailbox
-  registrations and the packets a relay passes down to a mailbox carry its id
-  in `mailbox` instead of `advertised_peer_id`. Relays and clients of the
-  two layouts do not reach each other's mailboxes, so they move together.
 - **Masq (the peer-to-peer uTLS Chrome masquerade) is now on by default —
   opt-out, not opt-in.** `mesh.DefaultConfig()` returns
   `MasqConfig{Enabled: true, CoverSNI: "en.wikipedia.org"}`, so every direct

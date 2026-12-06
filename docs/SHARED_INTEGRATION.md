@@ -205,8 +205,9 @@ Notes:
   operator of such a relay sets it, with the token issuer's key and name,
   the authority's certificate for this relay, and a `spent_path` that
   survives restarts. Its `onion_relay.max_bandwidth_kbps` caps all onion
-  traffic, tokened routes included, so set it above one pass (`pass_kbps`,
-  1024 by default). See `API.md`, Fast relays.
+  traffic, tokened routes included. A call holds two passes at each relay
+  (one per direction, `pass_kbps` 1024 by default), so budget two passes per
+  call the relay should carry at full rate. See `API.md`, Fast relays.
 
 ## Packaging by Platform
 
