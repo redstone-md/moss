@@ -325,3 +325,17 @@ func TestAFullPassTableLeavesTheTokenUnspent(t *testing.T) {
 		t.Fatal("the token a full relay refused was spent anyway")
 	}
 }
+
+// A pass smaller than one packet would spend a route's token and then
+// refuse the probe it came in.
+func TestAFastRelayRefusesAPassBudgetBelowOnePacket(t *testing.T) {
+	config := newFastIssuer(t).config()
+	config.PassKBPS = 2
+	if _, err := newFastRelay(config); err == nil {
+		t.Fatal("a pass budget below one onion packet a second was accepted")
+	}
+	config.PassKBPS = 3
+	if _, err := newFastRelay(config); err != nil {
+		t.Fatalf("a pass budget of one onion packet a second was refused: %v", err)
+	}
+}

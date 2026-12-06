@@ -196,7 +196,9 @@ func setOnionRelay(handle int64, enabled int32, maxBandwidthKBPS int) int32 {
 	}
 	relay := node.OnionRelay()
 	relay.Enabled, relay.MaxBandwidthKBPS = consent, maxBandwidthKBPS
-	node.SetOnionRelay(relay)
+	if node.SetOnionRelay(relay) != nil {
+		return mesh.MOSS_ERR_CONFIG_INVALID
+	}
 	return mesh.MOSS_OK
 }
 

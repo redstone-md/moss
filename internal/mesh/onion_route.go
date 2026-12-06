@@ -101,7 +101,7 @@ func (n *Node) confirmOnionRoute(route *onionRoute, timeout time.Duration) error
 	if !n.tryDirectConnect(route.relays[0], timeout) {
 		return &OnionHopError{Hop: 1, Relays: len(route.relays), Reason: OnionHopUnreachable}
 	}
-	n.preferOnionStream(route.relays[0])
+	n.preferOnionStream(route.relays[0], time.Until(deadline))
 	done := make(chan error, 1)
 	if err := n.sendOnionPacket(route, n.onionExit(route, onionKindProbe, nil), done); err != nil {
 		return err

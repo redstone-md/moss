@@ -122,3 +122,33 @@ func TestASpentTokenStaysSpentAcrossARestart(t *testing.T) {
 		t.Fatal("a fresh nonce was refused after the restart")
 	}
 }
+
+func TestASpentSetOpensPastAnAppendACrashCutShort(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "spent")
+	spent := [nonceSize]byte{7}
+	torn := append(spent[:], 1, 2, 3)
+	if err := os.WriteFile(path, torn, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	set, err := OpenSpentSet(path)
+	if err != nil {
+		t.Fatalf("a torn last append kept the set closed: %v", err)
+	}
+	if set.Spend(spent) {
+		t.Fatal("the nonce saved before the tear was forgotten")
+	}
+	fresh := [nonceSize]byte{8}
+	if !set.Spend(fresh) {
+		t.Fatal("a fresh nonce was refused")
+	}
+	_ = set.Close()
+
+	restarted, err := OpenSpentSet(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = restarted.Close() })
+	if restarted.Spend(fresh) {
+		t.Fatal("a nonce spent after the tear was forgotten on restart")
+	}
+}

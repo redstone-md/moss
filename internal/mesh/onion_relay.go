@@ -2,6 +2,7 @@ package mesh
 
 import (
 	"encoding/hex"
+	"fmt"
 	"time"
 
 	mcrypto "github.com/redstone-md/moss/internal/crypto"
@@ -14,10 +15,24 @@ import (
 const onionDialTimeout = 3 * time.Second
 
 // SetOnionRelay applies the owner's relay consent and budget at runtime
-// and re-advertises the node, so senders learn the change.
-func (n *Node) SetOnionRelay(relay OnionRelayConfig) {
+// and re-advertises the node, so senders learn the change. It refuses a
+// config whose advert peers would drop, keeping the current one.
+func (n *Node) SetOnionRelay(relay OnionRelayConfig) error {
+	if err := relay.check(); err != nil {
+		return n.NoteError(err)
+	}
 	n.onion.setRelay(relay)
 	n.announceOnionAdvert()
+	return nil
+}
+
+// check refuses what peers would not accept in the relay's advert: an
+// operator name over onionOperatorLimit bytes.
+func (r OnionRelayConfig) check() error {
+	if len(r.Operator) > onionOperatorLimit {
+		return fmt.Errorf("onion relay operator is %d bytes, at most %d", len(r.Operator), onionOperatorLimit)
+	}
+	return nil
 }
 
 // OnionRelay returns the owner's current relay consent and budget.
@@ -180,11 +195,11 @@ func (n *Node) dialAndForwardOnion(prev *peerConn, prevLeg, next string, env gos
 // preferOnionStream moves the session with peerID to a stream carrier when
 // it rides datagrams: an onion envelope is about 3 KB, more than one
 // datagram carries safely across paths that drop IP fragments. It blocks for
-// at most one handshake and retries a peer at most once a minute.
-func (n *Node) preferOnionStream(peerID string) {
+// at most timeout and retries a peer at most once a minute.
+func (n *Node) preferOnionStream(peerID string, timeout time.Duration) {
 	peer := n.peerByID(peerID)
-	if peer != nil && !peer.relayed {
-		n.preferRelayStream(peer)
+	if peer != nil && !peer.relayed && timeout > 0 {
+		n.preferRelayStream(peer, timeout)
 	}
 }
 
@@ -195,7 +210,7 @@ func (n *Node) preferOnionStreamLater(peerID string) {
 	if peer == nil || peer.relayed || peer.session == nil || isStreamNetwork(peer.session.RemoteAddr()) {
 		return
 	}
-	n.onion.withDialSlot(func() { n.preferRelayStream(peer) })
+	n.onion.withDialSlot(func() { n.preferRelayStream(peer, n.config.HandshakeTimeout()) })
 }
 
 func (n *Node) replyOnion(peer *peerConn, leg string, ret *onion.Return, code onionReply) {
