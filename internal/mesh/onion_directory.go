@@ -1,0 +1,187 @@
+package mesh
+
+import (
+	"encoding/binary"
+	"encoding/hex"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	mcrypto "github.com/redstone-md/moss/internal/crypto"
+	"github.com/redstone-md/moss/internal/gossip"
+	"github.com/redstone-md/moss/internal/onion"
+)
+
+// onionDirectoryLimit bounds how many peers' onion adverts a node keeps.
+const onionDirectoryLimit = 4096
+
+// onionAdvertSnapshotCap bounds the adverts handed to a new peer at once.
+const onionAdvertSnapshotCap = 24
+
+// onionAdvert is a peer's signed statement of its onion role: the key senders
+// seal its layer for, whether its owner consents to relay, and when it said
+// so. It travels as its own gossip.TypeOnionAdvert envelope, apart from peer
+// announcements, and carries no address.
+type onionAdvert struct {
+	peerID    string
+	key       []byte
+	relay     bool
+	issued    uint64
+	signature []byte
+}
+
+func onionAdvertPayload(peerID string, key []byte, relay bool, issued uint64) []byte {
+	payload := make([]byte, 0, 128)
+	payload = append(payload, "moss-onion-advert\x00"...)
+	payload = append(payload, peerID...)
+	payload = append(payload, 0)
+	payload = append(payload, key...)
+	payload = append(payload, 0)
+	payload = strconv.AppendBool(payload, relay)
+	return binary.BigEndian.AppendUint64(payload, issued)
+}
+
+func (a onionAdvert) envelope() gossip.Envelope {
+	return gossip.Envelope{
+		Type:                 gossip.TypeOnionAdvert,
+		AdvertisedPeerID:     a.peerID,
+		AdvertisedOnionKey:   a.key,
+		AdvertisedOnionRelay: a.relay,
+		Sequence:             a.issued,
+		Signature:            a.signature,
+	}
+}
+
+// onionAdvertFromEnvelope returns the advert env carries when its signature
+// by the advertised peer checks out. The peer id must be in the lowercase
+// hex every node writes: another spelling of the same key would otherwise
+// sit in the directory as a relay of its own that no route can reach.
+func onionAdvertFromEnvelope(env gossip.Envelope) (onionAdvert, bool) {
+	if !onion.ValidPublic(env.AdvertisedOnionKey) {
+		return onionAdvert{}, false
+	}
+	publicKey, err := hex.DecodeString(env.AdvertisedPeerID)
+	if err != nil || hex.EncodeToString(publicKey) != env.AdvertisedPeerID {
+		return onionAdvert{}, false
+	}
+	payload := onionAdvertPayload(env.AdvertisedPeerID, env.AdvertisedOnionKey, env.AdvertisedOnionRelay, env.Sequence)
+	if !mcrypto.Verify(publicKey, payload, env.Signature) {
+		return onionAdvert{}, false
+	}
+	return onionAdvert{
+		peerID:    env.AdvertisedPeerID,
+		key:       append([]byte(nil), env.AdvertisedOnionKey...),
+		relay:     env.AdvertisedOnionRelay,
+		issued:    env.Sequence,
+		signature: append([]byte(nil), env.Signature...),
+	}, true
+}
+
+// onionDirectory holds the freshest advert per peer. order runs from the
+// least to the most recently learned or refreshed peer; the least recent
+// goes first once the directory is full.
+type onionDirectory struct {
+	mu      sync.Mutex
+	adverts map[string]onionAdvert
+	order   []string
+}
+
+func newOnionDirectory() *onionDirectory {
+	return &onionDirectory{adverts: make(map[string]onionAdvert)}
+}
+
+// learn stores advert when it is newer than what the directory holds and
+// reports whether it did. Comparing issue times signed by the same peer makes
+// a replayed older advert a no-op.
+func (d *onionDirectory) learn(advert onionAdvert) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	current, known := d.adverts[advert.peerID]
+	if known && advert.issued <= current.issued {
+		return false
+	}
+	if known {
+		d.order = slices.DeleteFunc(d.order, func(id string) bool { return id == advert.peerID })
+	} else if len(d.order) >= onionDirectoryLimit {
+		delete(d.adverts, d.order[0])
+		d.order = d.order[1:]
+	}
+	d.order = append(d.order, advert.peerID)
+	d.adverts[advert.peerID] = advert
+	return true
+}
+
+func (d *onionDirectory) snapshot() map[string]onionAdvert {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	entries := make(map[string]onionAdvert, len(d.adverts))
+	for id, advert := range d.adverts {
+		entries[id] = advert
+	}
+	return entries
+}
+
+// newest returns up to limit adverts, most recently learned or refreshed
+// first.
+func (d *onionDirectory) newest(limit int) []onionAdvert {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	adverts := make([]onionAdvert, 0, min(limit, len(d.order)))
+	for i := len(d.order) - 1; i >= 0 && len(adverts) < limit; i-- {
+		adverts = append(adverts, d.adverts[d.order[i]])
+	}
+	return adverts
+}
+
+// signOnionAdvert states this node's current key and consent, issued now.
+func (n *Node) signOnionAdvert(relay bool) onionAdvert {
+	advert := onionAdvert{
+		peerID: n.localPeerID(),
+		key:    n.onion.key.Public(),
+		relay:  relay,
+		issued: uint64(time.Now().UnixNano()),
+	}
+	advert.signature = n.identity.Sign(onionAdvertPayload(advert.peerID, advert.key, advert.relay, advert.issued))
+	return advert
+}
+
+// handleOnionAdvert learns a peer's advert and passes it on when it is news.
+func (n *Node) handleOnionAdvert(peer *peerConn, env gossip.Envelope) {
+	advert, ok := onionAdvertFromEnvelope(env)
+	if !ok || advert.peerID == n.localPeerID() || !n.onion.directory.learn(advert) {
+		return
+	}
+	exclude := ""
+	if peer != nil {
+		exclude = peer.id
+	}
+	n.floodOnionAdvert(advert, exclude)
+}
+
+func (n *Node) floodOnionAdvert(advert onionAdvert, excludePeerID string) {
+	key := n.localPeerID() + "|onion|" + advert.peerID
+	n.sendToPeers(n.gossipTargets(key, excludePeerID, n.config.GossipSub.D), advert.envelope())
+}
+
+// sendOnionAdverts introduces a new peer to this node's advert and the
+// freshest ones it knows, under the same policy as the peer catalog.
+func (n *Node) sendOnionAdverts(peer *peerConn) {
+	if peer == nil || !n.canSharePeerExchangeWithPeer(peer.id) {
+		return
+	}
+	n.sendOrEnqueue(peer, n.onion.localAdvert().envelope())
+	for _, advert := range n.onion.directory.newest(onionAdvertSnapshotCap) {
+		if advert.peerID != peer.id {
+			n.sendOrEnqueue(peer, advert.envelope())
+		}
+	}
+}
+
+// announceOnionAdvert re-signs this node's advert after a consent change and
+// tells every peer.
+func (n *Node) announceOnionAdvert() {
+	advert := n.signOnionAdvert(n.onion.relayConfig().Enabled)
+	n.onion.setLocalAdvert(advert)
+	n.broadcastToAll(advert.envelope(), "")
+}

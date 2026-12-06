@@ -193,6 +193,10 @@ Notes:
 - pass `"trackers": []` to disable tracker bootstrap explicitly
 - set NAT port mapping flags to `true` only when the app explicitly wants the router to expose the Moss listener
 - partial nested objects are supported
+- `onion_relay` is the device owner's consent to relay other people's onion
+  traffic; leave it out (off) unless the owner opted in, and never set it on
+  a phone. Sending over onion routes needs no consent. See `API.md`, Onion
+  Routes.
 
 ## Packaging by Platform
 

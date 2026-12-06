@@ -48,6 +48,7 @@ type Node struct {
 	infoHash   [20]byte
 	peerID     [20]byte
 	identity   *mcrypto.Identity
+	onion      *onionState
 	tracker    *bootstrap.Manager
 	pubsub     *gossip.Manager
 	cache      *gossip.Cache

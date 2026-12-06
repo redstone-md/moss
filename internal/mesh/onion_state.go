@@ -1,0 +1,179 @@
+package mesh
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"sync"
+
+	"github.com/redstone-md/moss/internal/gossip"
+	"github.com/redstone-md/moss/internal/nat"
+	"github.com/redstone-md/moss/internal/onion"
+)
+
+// onionLegWindow bounds the per-packet state kept for replies, on the sender
+// and on every relay. A reply for a packet older than the window is dropped.
+const onionLegWindow = 4096
+
+// onionDialSlots bounds the relay goroutines dialing a next hop at once.
+const onionDialSlots = 8
+
+// onionState is a node's onion-routing state: its key, the owner's relay
+// consent and budget, the routes it opened, and the reply paths of packets in
+// flight. It has its own lock and never takes the node lock while holding it.
+type onionState struct {
+	key       *onion.Key
+	dials     chan struct{}
+	directory *onionDirectory
+
+	mu        sync.Mutex
+	relay     OnionRelayConfig
+	bucket    *nat.TokenBucket
+	local     onionAdvert
+	routes    map[string]*onionRoute
+	sent      *legTable[*onionSent]
+	forwarded *legTable[*onionForward]
+	tap       func(onionTapEvent)
+}
+
+// onionSent is the sender's memory of one packet: how to open its reply.
+// done is set for a route probe that waits for the target's confirmation.
+type onionSent struct {
+	circuit *onion.Circuit
+	route   *onionRoute
+	done    chan error
+}
+
+// onionForward is a relay's way back for one forwarded packet.
+type onionForward struct {
+	prev    string
+	prevLeg string
+	next    string
+	ret     *onion.Return
+}
+
+// onionTapEvent is what a relay saw of one packet. Tests read it to prove a
+// relay cannot name both ends of a route.
+type onionTapEvent struct {
+	prev   string
+	next   string
+	env    gossip.Envelope
+	peeled []byte
+}
+
+func newOnionState(seed []byte, relay OnionRelayConfig) (*onionState, error) {
+	key, err := onion.DeriveKey(seed)
+	if err != nil {
+		return nil, err
+	}
+	state := &onionState{
+		key:       key,
+		dials:     make(chan struct{}, onionDialSlots),
+		directory: newOnionDirectory(),
+		routes:    make(map[string]*onionRoute),
+		sent:      newLegTable[*onionSent](onionLegWindow),
+		forwarded: newLegTable[*onionForward](onionLegWindow),
+	}
+	state.setRelay(relay)
+	return state, nil
+}
+
+func (s *onionState) setRelay(relay OnionRelayConfig) {
+	if relay.MaxBandwidthKBPS <= 0 {
+		relay.MaxBandwidthKBPS = defaultOnionRelayKBPS
+	}
+	rate := relay.MaxBandwidthKBPS * 1024
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.relay = relay
+	s.bucket = nat.NewTokenBucket(rate, rate)
+}
+
+// localAdvert is this node's current signed advert.
+func (s *onionState) localAdvert() onionAdvert {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.local
+}
+
+func (s *onionState) setLocalAdvert(advert onionAdvert) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.local = advert
+}
+
+func (s *onionState) relayConfig() OnionRelayConfig {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.relay
+}
+
+// admitForward reports whether the owner's consent and budget allow
+// forwarding size more bytes right now.
+func (s *onionState) admitForward(size int) (consented, withinLimit bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.relay.Enabled {
+		return false, false
+	}
+	return true, s.bucket.Allow(size)
+}
+
+func (s *onionState) setTap(tap func(onionTapEvent)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tap = tap
+}
+
+func (s *onionState) currentTap() func(onionTapEvent) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.tap
+}
+
+// newLegID names one link of one packet. Every hop draws its own, so the ids
+// on two links of a route have nothing in common.
+func newLegID() string {
+	var raw [16]byte
+	_, _ = rand.Read(raw[:])
+	return hex.EncodeToString(raw[:])
+}
+
+// legTable is a bounded map from leg id to per-packet state: once full, the
+// oldest entry makes room for the newest.
+type legTable[V any] struct {
+	mu      sync.Mutex
+	entries map[string]V
+	order   []string
+	next    int
+	limit   int
+}
+
+func newLegTable[V any](limit int) *legTable[V] {
+	return &legTable[V]{entries: make(map[string]V), limit: limit}
+}
+
+func (t *legTable[V]) put(id string, value V) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if len(t.order) < t.limit {
+		t.order = append(t.order, id)
+	} else {
+		delete(t.entries, t.order[t.next])
+		t.order[t.next] = id
+		t.next = (t.next + 1) % t.limit
+	}
+	t.entries[id] = value
+}
+
+// take removes and returns the entry for id when accept approves it.
+func (t *legTable[V]) take(id string, accept func(V) bool) (V, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	value, ok := t.entries[id]
+	if !ok || !accept(value) {
+		var zero V
+		return zero, false
+	}
+	delete(t.entries, id)
+	return value, true
+}

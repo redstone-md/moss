@@ -407,6 +407,108 @@ loopback, but in practice treat 0 as "no sample yet"). Blocked (never
 trampolines through a callback), so it is safe to call from a scoring
 callback.
 
+## Onion Routes
+
+An onion route carries directed payloads to a peer through two or three
+relays, so that the peer and the network do not learn the sender's address.
+Every packet is a fixed-size (2114-byte) Sphinx packet built with
+[lightning-onion](https://github.com/lightningnetwork/lightning-onion). Each
+relay learns only the hop before and the hop after it, the target is the
+innermost layer, and the sender never contacts the target. With two or more
+relays no relay sees both ends. A route of one relay is refused for that
+reason.
+
+Relays are nodes whose owner opted in (`onion_relay.enabled`, off by
+default, or `Moss_SetOnionRelay`). Every node floods an onion advert: its
+public onion key and that consent, signed by its identity key and stamped
+with when it was issued, without any address. A sender builds routes from
+the adverts it has learned, and a newer advert replaces an older one. Sending
+and receiving need no consent. A relay without consent answers a packet with
+a refusal instead of forwarding it, and a relay forwards at most
+`onion_relay.max_bandwidth_kbps` KiB/s (256 by default, with one second of
+burst) for everyone together; beyond it it answers that it is over its limit.
+
+### `Moss_OpenOnionRoute`
+
+```c
+int32_t Moss_OpenOnionRoute(MossHandle handle, const char* peer_id,
+                            int32_t hops, const char* relays,
+                            int32_t timeout_ms);
+```
+
+Builds a route to `peer_id` and confirms it: the target answers a probe that
+only it can open. Blocks for at most `timeout_ms`. On success the route
+replaces any previous route to the peer.
+
+- `hops` is the relay count, `0` for the default of 2, at most 3. Relays are
+  drawn at random from consenting relays, the first one from relays this
+  node is already connected to when there is one.
+- `relays`, when not `NULL` or empty, names the relays instead, as
+  comma-separated hex ids in route order (2 or 3, distinct, neither end).
+  Each needs a known onion key. The relay itself enforces consent, so naming
+  a node that did not opt in yields `MOSS_ERR_ONION_HOP_FAILED`.
+
+Returns `MOSS_OK`, `MOSS_ERR_ONION_NO_ROUTE` (-16) when the directory cannot
+build the route, `MOSS_ERR_ONION_HOP_FAILED` (-17) when a hop failed, or
+`MOSS_ERR_ONION_TIMEOUT` (-18) when no answer came in time. For -16 and -17,
+`Moss_LastError` says which hop failed and why, for example
+`onion relay 2 of 2 unreachable` or `onion relay 1 of 2 refuses to relay`.
+Hops count from 1; the target is hop `relays + 1` (`onion target
+unreachable`).
+
+### `Moss_SendOnion`
+
+```c
+int32_t Moss_SendOnion(MossHandle handle, const char* peer_id,
+                       const uint8_t* data, int32_t len);
+```
+
+Sends one payload over the open route without waiting for delivery. The
+target receives it through `Moss_SetPacketCallback` with the sender's id as
+`sender_id`. The innermost layer, which only the target opens, carries that
+id with the sender's Ed25519 signature over the target id and the payload;
+the target drops a packet whose signature does not verify, so `sender_id` is
+as trustworthy as on a direct session. The signature also lets the target
+prove to others that the sender sent the payload.
+
+The payload limit is 1786 bytes over 2 relays and 1721 over 3 (Go:
+`MaxOnionPayload(relays)`); larger payloads return
+`MOSS_ERR_MESSAGE_TOO_LARGE` (-5). Without an open route the call returns
+`MOSS_ERR_ONION_NOT_OPEN` (-19). When a hop reports a failure, event 13
+fires and the next send returns `MOSS_ERR_ONION_HOP_FAILED` (-17) and closes
+the route; reopen it to continue. A relay that silently drops packets is not
+detected.
+
+### `Moss_CloseOnionRoute` / `Moss_OnionRoute`
+
+```c
+int32_t Moss_CloseOnionRoute(MossHandle handle, const char* peer_id);
+char*   Moss_OnionRoute(MossHandle handle, const char* peer_id);
+```
+
+`Moss_CloseOnionRoute` forgets the route. `Moss_OnionRoute` returns the
+relays of the open route as comma-separated hex ids in route order, `""`
+when none is open, or `NULL` for an unknown handle; free it with
+`Moss_Free`. It is what a host shows when it says whose nodes carry a call.
+
+### `Moss_SetOnionRelay`
+
+```c
+int32_t Moss_SetOnionRelay(MossHandle handle, int32_t enabled,
+                           int32_t max_bandwidth_kbps);
+```
+
+Applies the owner's relay consent (`0` or `1`) and budget in KiB/s (`0`
+keeps the default) at runtime, and re-announces the node so senders learn
+it. Returns `MOSS_ERR_CONFIG_INVALID` for other values.
+
+The Go API is `OpenOnionRoute(peerID, OnionRouteOptions{Hops, Relays},
+timeout)`, `SendOnion`, `CloseOnionRoute`, `OnionRoute`, `SetOnionRelay`,
+`OnionRelay` and `Config.OnionRelay`; failures are `*OnionHopError` (with
+`Hop`, `Relays` and `Reason`), `ErrOnionNoRoute`, `ErrOnionTimeout`,
+`ErrOnionNotOpen` and `ErrOnionPayloadTooLarge`. Older libraries lack these
+symbols.
+
 ## Streams
 
 Streams are ordered per-stream channels. On a peer with a **direct**
@@ -555,6 +657,8 @@ Current event IDs:
 - `10` `EventTyping` — *reserved, not dispatched by this runtime*
 - `11` `EventPresence` — *reserved, not dispatched by this runtime*
 - `12` `EventActivityModeChanged` — actual/requested mode and waiting carrier state
+- `13` `EventOnionRouteFailed` — a hop broke an open onion route:
+  `{"peer_id","hop","relays","reason"}` (see `Moss_SendOnion`)
 
 Events 8–11 are pinned for the messenger layer but the mesh runtime never
 dispatches them yet. Connection-level presence is already covered by
@@ -828,6 +932,12 @@ Current error codes:
   `Moss_LastError` for the underlying reason
 - `-14` `MOSS_ERR_NOT_IN_ROOM` — the room was never joined on this handle
 - `-15` `MOSS_ERR_ACTIVITY_MODE_INVALID` — activity mode must be active (0) or waiting (1)
+- `-16` `MOSS_ERR_ONION_NO_ROUTE` — too few consenting relays, or no onion key
+  known for a hop or the target
+- `-17` `MOSS_ERR_ONION_HOP_FAILED` — a hop of the onion route failed;
+  `Moss_LastError` names it and why
+- `-18` `MOSS_ERR_ONION_TIMEOUT` — the target did not confirm the route in time
+- `-19` `MOSS_ERR_ONION_NOT_OPEN` — no open onion route to this peer
 
 ## Config JSON
 
@@ -883,6 +993,10 @@ Top-level config schema:
   "masq": {
     "enabled": true,
     "cover_sni": "en.wikipedia.org"
+  },
+  "onion_relay": {
+    "enabled": false,
+    "max_bandwidth_kbps": 256
   }
 }
 ```
@@ -901,6 +1015,9 @@ Notes:
   known to be public and for loopback test networks, for example a local core
   pinned in `anonymous_room_cores`. A node behind NAT that sets it advertises
   a core nobody can reach.
+- `onion_relay` (Go `Config.OnionRelay`) is the owner's consent to relay
+  other people's onion traffic, off when omitted; see
+  [Onion Routes](#onion-routes)
 
 ### Transport Tuning
 

@@ -21,6 +21,9 @@ const (
 	EventTyping              = 10
 	EventPresence            = 11
 	EventActivityModeChanged = 12
+	// EventOnionRouteFailed reports that a hop broke an open onion route:
+	// {"peer_id", "hop", "relays", "reason"}, hop counted as in OnionHopError.
+	EventOnionRouteFailed = 13
 )
 
 type MessageCallback func(channel string, senderID [32]byte, data []byte)

@@ -927,6 +927,7 @@ func (n *Node) registerPeerFromPacket(ctx context.Context, session *transport.Se
 		}
 		n.recalculateIPColocationPenalties()
 		n.sendKnownPeerSnapshot(peer)
+		n.sendOnionAdverts(peer)
 		n.introduceSelfTo(peer)
 		n.announceSelfToPeers(peerID)
 		n.migrateRelaySessions(peerID)

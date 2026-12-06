@@ -17,4 +17,8 @@ const (
 	MOSS_ERR_LISTEN_FAILED         int32 = -13 // could not bind the tcp/udp listener (e.g. port in use, or Go's netpoller can't bind under Wine/Proton). Moss_LastError has the underlying OS error.
 	MOSS_ERR_NOT_IN_ROOM           int32 = -14 // the room was never joined, so this node cannot address or seal for it
 	MOSS_ERR_ACTIVITY_MODE_INVALID int32 = -15 // mode must be active (0) or waiting (1)
+	MOSS_ERR_ONION_NO_ROUTE        int32 = -16 // too few consenting relays, or no onion key known for a hop or the target
+	MOSS_ERR_ONION_HOP_FAILED      int32 = -17 // a hop of the onion route failed; Moss_LastError names it and why
+	MOSS_ERR_ONION_TIMEOUT         int32 = -18 // the target did not confirm the onion route in time
+	MOSS_ERR_ONION_NOT_OPEN        int32 = -19 // no open onion route to this peer
 )

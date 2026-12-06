@@ -187,6 +187,10 @@ It should not import transport, NAT, bootstrap, or FFI code.
 
 `crypto` owns Moss identities and key derivation. Keep key generation, serialization, signing, and HKDF logic here instead of spreading crypto details across callers.
 
+### `internal/onion`
+
+`onion` seals and peels the fixed-size Sphinx packets of onion routes through `github.com/lightningnetwork/lightning-onion`, and carries replies back along a route. It knows nothing of peers or sockets: layer payloads are opaque bytes, and `mesh/onion_*.go` decides what they mean, picks relays from the directory and moves packets between sessions.
+
 ### `internal/overlay`
 
 `overlay` implements the Kademlia-style discovery layer: the routing table (XOR-distance buckets), the record store (channel/peer rendezvous), and closest-contact queries. It is a lookup layer, not a packet-routing layer — data always flows A → core → B in two hops, so the overlay only answers "who holds/can reach what". Only publicly reachable nodes hold buckets and answer queries; NAT'd nodes are full clients but never hops. See `mesh/node_overlay.go` for the orchestration side.
@@ -233,6 +237,7 @@ cmd/moss-ffi
       -> internal/geo
       -> internal/gossip
       -> internal/nat
+      -> internal/onion
       -> internal/overlay
       -> internal/stat
       -> internal/telemetry
@@ -257,6 +262,7 @@ Rules:
 - `internal/bootstrap` must not know about `Node`, pubsub channels, relay sessions, or callbacks.
 - `cmd/moss-ffi` should translate C ABI calls into `mesh.Node` methods and avoid owning protocol behavior.
 
+- `internal/onion` must not know about `Node`, sessions or peer ids; it only seals, peels and wraps replies.
 - `internal/overlay` must stay a pure discovery structure; `mesh` orchestrates lookups and never lets it dial or own sockets.
 - `internal/tun` must not import `internal/mesh`; the binding injects the send function and packet callback instead.
 - `internal/stat` and `internal/observe` must not know about sockets or `Node`; the former is fed by `mesh`, the latter is pure/wasm-safe.
