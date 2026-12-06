@@ -37,6 +37,11 @@ resolved them must keep resolving them.
   (`onion_relay.operator`, in the signed advert), routes can require
   distinct operators, and `Moss_OnionRouteRelays` reports a route's relays
   with their operators.
+- **Onion options are checked.** A route refuses an option its kind cannot
+  use, and the FFI refuses a `distinct_operators` other than 0 or 1 or a
+  malformed issuer or token, with `ErrOnionOptionInvalid`
+  (`MOSS_ERR_CONFIG_INVALID`) and the reason in `Moss_LastError`. Go hosts
+  pin the fast relay authority with `Config.OnionFastAuthority`.
 
 
 ## [0.8.32] - 2026-09-16
