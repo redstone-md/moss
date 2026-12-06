@@ -73,9 +73,10 @@ func (n *Node) OnionRoute(peerID string) ([]string, bool) {
 	return n.inner.OnionRoute(peerID)
 }
 
-// SetOnionRelay changes the relay consent and budget at runtime.
-func (n *Node) SetOnionRelay(relay OnionRelayConfig) {
-	n.inner.SetOnionRelay(relay)
+// SetOnionRelay changes the relay consent and budget at runtime. It refuses
+// an operator name over 64 bytes, which peers would drop from the advert.
+func (n *Node) SetOnionRelay(relay OnionRelayConfig) error {
+	return n.inner.SetOnionRelay(relay)
 }
 
 // OnionRelay returns the current relay consent and budget.

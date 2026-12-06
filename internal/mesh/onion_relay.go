@@ -2,6 +2,7 @@ package mesh
 
 import (
 	"encoding/hex"
+	"fmt"
 	"time"
 
 	mcrypto "github.com/redstone-md/moss/internal/crypto"
@@ -22,10 +23,24 @@ const (
 const onionDialTimeout = 3 * time.Second
 
 // SetOnionRelay applies the owner's relay consent and budget at runtime
-// and re-advertises the node, so senders learn the change.
-func (n *Node) SetOnionRelay(relay OnionRelayConfig) {
+// and re-advertises the node, so senders learn the change. It refuses a
+// config whose advert peers would drop, keeping the current one.
+func (n *Node) SetOnionRelay(relay OnionRelayConfig) error {
+	if err := relay.check(); err != nil {
+		return n.noteOnionError(err)
+	}
 	n.onion.setRelay(relay)
 	n.announceOnionAdvert()
+	return nil
+}
+
+// check refuses what peers would not accept in the relay's advert: an
+// operator name over onionOperatorLimit bytes.
+func (r OnionRelayConfig) check() error {
+	if len(r.Operator) > onionOperatorLimit {
+		return fmt.Errorf("onion relay operator is %d bytes, at most %d", len(r.Operator), onionOperatorLimit)
+	}
+	return nil
 }
 
 // OnionRelay returns the owner's current relay consent and budget.

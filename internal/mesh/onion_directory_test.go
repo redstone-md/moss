@@ -53,3 +53,20 @@ func TestOnionRouteRefusesAHopCountOutOfRange(t *testing.T) {
 		}
 	}
 }
+
+func TestOnionRelayRefusesAnOperatorPeersWouldDrop(t *testing.T) {
+	long := strings.Repeat("o", onionOperatorLimit+1)
+	cfg := isolatedTestConfig("onion-" + t.Name())
+	cfg.OnionRelay = OnionRelayConfig{Enabled: true, Operator: long}
+	if _, err := NewNode("mesh-onion", nil, cfg); err == nil {
+		t.Fatal("NewNode accepted an operator name peers would drop")
+	}
+
+	node := newOnionNet(t).start(onionNodeSpec{relay: true, operator: "ops"})
+	if err := node.SetOnionRelay(OnionRelayConfig{Enabled: true, Operator: long}); err == nil {
+		t.Fatal("SetOnionRelay accepted an operator name peers would drop")
+	}
+	if got := node.OnionRelay().Operator; got != "ops" {
+		t.Fatalf("operator = %q after a refused change, want %q", got, "ops")
+	}
+}
