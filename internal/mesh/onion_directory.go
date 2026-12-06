@@ -53,13 +53,15 @@ func (a onionAdvert) envelope() gossip.Envelope {
 }
 
 // onionAdvertFromEnvelope returns the advert env carries when its signature
-// by the advertised peer checks out.
+// by the advertised peer checks out. The peer id must be in the lowercase
+// hex every node writes: another spelling of the same key would otherwise
+// sit in the directory as a relay of its own that no route can reach.
 func onionAdvertFromEnvelope(env gossip.Envelope) (onionAdvert, bool) {
 	if !onion.ValidPublic(env.AdvertisedOnionKey) {
 		return onionAdvert{}, false
 	}
 	publicKey, err := hex.DecodeString(env.AdvertisedPeerID)
-	if err != nil {
+	if err != nil || hex.EncodeToString(publicKey) != env.AdvertisedPeerID {
 		return onionAdvert{}, false
 	}
 	payload := onionAdvertPayload(env.AdvertisedPeerID, env.AdvertisedOnionKey, env.AdvertisedOnionRelay, env.Sequence)
