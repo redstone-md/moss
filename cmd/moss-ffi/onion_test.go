@@ -90,10 +90,10 @@ func TestFFIRendezvousRouteIsOpenedByAddressAndKeptByMailbox(t *testing.T) {
 		t.Fatalf("a runtime consent change dropped the operator: %+v", first.OnionRelay())
 	}
 
-	if _, code := openOnionRendezvous(relay, "not an address", false, time.Second); code != mesh.MOSS_ERR_CONFIG_INVALID {
+	if _, code := openOnionRendezvous(relay, mesh.OnionRendezvousOptions{Avoid: "not an address"}, time.Second); code != mesh.MOSS_ERR_CONFIG_INVALID {
 		t.Fatalf("a malformed avoid address returned %d", code)
 	}
-	if _, code := openOnionRendezvous(relay, "", false, time.Second); code != mesh.MOSS_ERR_ONION_NO_ROUTE {
+	if _, code := openOnionRendezvous(relay, mesh.OnionRendezvousOptions{}, time.Second); code != mesh.MOSS_ERR_ONION_NO_ROUTE {
 		t.Fatalf("a rendezvous with no other relay known returned %d", code)
 	}
 	key, err := onion.DeriveKey([]byte("someone else's rendezvous"))
@@ -103,5 +103,18 @@ func TestFFIRendezvousRouteIsOpenedByAddressAndKeptByMailbox(t *testing.T) {
 	address := strings.Repeat("ab", 32) + "." + strings.Repeat("cd", 32) + "." + hex.EncodeToString(key.Public())
 	if code := openOnionRendezvousRoute(relay, address, address, mesh.OnionRouteOptions{}, time.Second); code != mesh.MOSS_ERR_ONION_NO_ROUTE {
 		t.Fatalf("a route from a rendezvous this node does not hold returned %d", code)
+	}
+}
+
+// A host hands a tokened route its tokens as comma-separated hex.
+func TestFFITokensAreReadAsCommaSeparatedHex(t *testing.T) {
+	tokens, ok := decodeTokens("0a0b,0c")
+	if !ok || len(tokens) != 2 || tokens[0][1] != 0x0b || tokens[1][0] != 0x0c {
+		t.Fatalf("decodeTokens read %x, %v", tokens, ok)
+	}
+	for _, bad := range []string{"", "0a,,0b", "zz"} {
+		if _, ok := decodeTokens(bad); ok {
+			t.Fatalf("decodeTokens accepted %q", bad)
+		}
 	}
 }

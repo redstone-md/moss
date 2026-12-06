@@ -54,6 +54,11 @@ var ErrOnionAddressInvalid = errors.New("onion rendezvous address is malformed")
 type OnionRendezvousOptions struct {
 	Avoid             string
 	DistinctOperators bool
+	// FastIssuer is the issuer key id of the tokens the caller holds: the
+	// rendezvous then waits at a relay that advertises it redeems them,
+	// drawn at random among those, so a paid route can end there. Without
+	// it, fast relays get no preference.
+	FastIssuer []byte
 }
 
 // rendezvousAddress is what one end of a rendezvous tells the other:
@@ -143,7 +148,7 @@ func (n *Node) openOnionRendezvous(opts OnionRendezvousOptions, timeout time.Dur
 		}
 		avoid = &parsed
 	}
-	candidates := n.rendezvousRelays(avoid, opts.DistinctOperators)
+	candidates := n.rendezvousRelays(avoid, opts.DistinctOperators, opts.FastIssuer)
 	if len(candidates) == 0 {
 		return "", fmt.Errorf("%w: no consenting relay to wait at", ErrOnionNoRoute)
 	}
@@ -174,7 +179,9 @@ func (n *Node) CloseOnionRendezvous(address string) {
 
 // rendezvousRelays lists consenting relays to wait at, best first: the
 // sticky guard, then connected relays, then the rest, each group shuffled.
-func (n *Node) rendezvousRelays(avoid *rendezvousAddress, distinct bool) []string {
+// With fastIssuer, relays that advertise they redeem its tokens come first,
+// shuffled among themselves; a relay's fast claim changes nothing else.
+func (n *Node) rendezvousRelays(avoid *rendezvousAddress, distinct bool, fastIssuer []byte) []string {
 	directory := n.onion.directory.snapshot()
 	avoidOperator := ""
 	if avoid != nil && distinct {
@@ -196,7 +203,14 @@ func (n *Node) rendezvousRelays(avoid *rendezvousAddress, distinct bool) []strin
 	}
 	shuffleIDs(connected)
 	shuffleIDs(others)
-	return slices.Concat(first, connected, others)
+	ordered := slices.Concat(first, connected, others)
+	if fastIssuer == nil {
+		return ordered
+	}
+	isFast := func(id string) bool { return directory[id].fastFor(fastIssuer) }
+	fast := slices.DeleteFunc(slices.Clone(ordered), func(id string) bool { return !isFast(id) })
+	shuffleIDs(fast)
+	return slices.Concat(fast, slices.DeleteFunc(ordered, isFast))
 }
 
 func shuffleIDs(ids []string) {

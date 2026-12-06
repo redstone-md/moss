@@ -557,6 +557,58 @@ under it. The payload limit is one byte below a route to a node id.
 `Moss_CloseOnionRendezvous` forgets a mailbox; its relay drops the entry
 with the session.
 
+### Fast relays
+
+A fast relay is a consenting relay that sells capacity for Privacy Pass
+tokens (RFC 9576, token type 2 of RFC 9578: blind RSA, so the relay cannot
+tell whose token it holds). It pins one issuer in its config and names
+that issuer's key id (SHA-256 of its encoded key, the id every token
+carries) in its signed onion advert:
+
+```json
+"onion_relay": {"enabled": true, "fast": {
+  "issuer_key": "<base64 Issuer Public Key, RFC 9578 §8.2.2>",
+  "issuer_name": "<issuer name in the token challenge>",
+  "pass_kbps": 1024, "spent_path": "/var/lib/moss/spent-tokens"}}
+```
+
+Tokens answer a challenge with that issuer name, no redemption context and
+no origin, so a client fetches them before it knows its route.
+
+```c
+int32_t Moss_OpenOnionRendezvousRouteWithTokens(MossHandle handle,
+    const char* local, const char* remote, int32_t hops,
+    int32_t distinct_operators, const char* tokens, int32_t timeout_ms);
+```
+
+It opens a rendezvous route like `Moss_OpenOnionRendezvousRoute`, through
+relays that advertise the tokens' issuer only, and pays each relay with one
+token: `tokens` is the
+comma-separated hex of exactly `hops` tokens (2 when `hops` is 0) in route
+order. The probe carries each relay's token in that relay's layer with a
+random pass id; the relay verifies the token, spends it once, and carries
+every later packet naming that pass on `pass_kbps` (KiB/s, 1024 when zero;
+a node with less than 3, one onion packet a second, fails to start)
+apart from its shared budget. A replayed token, one of another issuer, or a
+pass the relay no longer holds (idle for 2 minutes, or the relay restarted)
+fails the hop with the reason `refused the token`; the route then has to be
+reopened with fresh tokens or without any. Tokens are spent even when a
+later hop fails. Payloads over a fast route are capped by
+`MaxOnionFastPayload`: 1750 bytes over 2 relays, 1667 over 3.
+
+```c
+char* Moss_OpenOnionFastRendezvous(MossHandle handle, const char* avoid,
+    int32_t distinct_operators, const char* fast_issuer, int32_t timeout_ms);
+```
+
+A caller holding tokens opens its rendezvous with `fast_issuer`, the hex
+key id its tokens carry (and that it pinned when it fetched them): it waits
+at a relay advertising that issuer when one is known, drawn at random among
+those, so the other end can pay for a route that ends there. A relay's
+claim counts only for that issuer; `Moss_OpenOnionRendezvous`, and with it
+every caller without tokens, gives fast relays no preference. Spent tokens are kept in `spent_path` when
+set, so a restart refuses them too; without it they live in memory.
+
 ### `Moss_SetOnionRelay`
 
 ```c

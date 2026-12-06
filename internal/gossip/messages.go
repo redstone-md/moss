@@ -59,7 +59,8 @@ const (
 	// the hop that originated it and re-wrapped by every hop on the way back.
 	TypeOnionReply EnvelopeType = "onion_reply"
 	// TypeOnionAdvert carries one peer's onion key (AdvertisedOnionKey) and
-	// its owner's relay consent (AdvertisedOnionRelay) and operator
+	// its owner's relay consent (AdvertisedOnionRelay), the token issuer it
+	// redeems as a fast relay (AdvertisedOnionFastIssuer) and operator
 	// (AdvertisedOnionOperator), issued at Sequence (Unix nanoseconds) and
 	// signed by AdvertisedPeerID in Signature. It is flooded like a peer
 	// announcement but carries no address.
@@ -123,12 +124,15 @@ type Envelope struct {
 	AdvertisedRelayCapable bool         `json:"advertised_relay_capable,omitempty"`
 	AdvertisedNoiseStatic  []byte       `json:"advertised_noise_static,omitempty"`
 	AdvertisedSignature    []byte       `json:"advertised_signature,omitempty"`
-	// AdvertisedOnionKey, AdvertisedOnionRelay and AdvertisedOnionOperator
-	// are the payload of a TypeOnionAdvert.
-	AdvertisedOnionKey      []byte `json:"advertised_onion_key,omitempty"`
-	AdvertisedOnionRelay    bool   `json:"advertised_onion_relay,omitempty"`
-	AdvertisedOnionOperator string `json:"advertised_onion_operator,omitempty"`
-	Reachable               bool   `json:"reachable,omitempty"`
+	// AdvertisedOnionKey, AdvertisedOnionRelay, AdvertisedOnionFastIssuer
+	// and AdvertisedOnionOperator are the payload of a TypeOnionAdvert.
+	// AdvertisedOnionFastIssuer is the key id of the Privacy Pass issuer
+	// whose tokens a fast relay takes, empty for any other relay.
+	AdvertisedOnionKey        []byte `json:"advertised_onion_key,omitempty"`
+	AdvertisedOnionRelay      bool   `json:"advertised_onion_relay,omitempty"`
+	AdvertisedOnionFastIssuer []byte `json:"advertised_onion_fast_issuer,omitempty"`
+	AdvertisedOnionOperator   string `json:"advertised_onion_operator,omitempty"`
+	Reachable                 bool   `json:"reachable,omitempty"`
 	// Signature is the sender's Ed25519 signature over the envelope's
 	// meaning: TypePublish signs the publish sender payload (see
 	// publishSenderSignaturePayload), TypeRoomInvite signs the invite

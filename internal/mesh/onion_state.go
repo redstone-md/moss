@@ -24,6 +24,8 @@ type onionState struct {
 	key       *onion.Key
 	dials     chan struct{}
 	directory *onionDirectory
+	// fast is set on a fast relay, from the node's config only.
+	fast *fastRelay
 
 	mu        sync.Mutex
 	relay     OnionRelayConfig
@@ -77,8 +79,13 @@ func newOnionState(seed []byte, relay OnionRelayConfig) (*onionState, error) {
 	if err != nil {
 		return nil, err
 	}
+	fast, err := newFastRelay(relay.Fast)
+	if err != nil {
+		return nil, err
+	}
 	state := &onionState{
 		key:        key,
+		fast:       fast,
 		dials:      make(chan struct{}, onionDialSlots),
 		directory:  newOnionDirectory(),
 		routes:     make(map[string]*onionRoute),

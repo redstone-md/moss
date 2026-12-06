@@ -168,6 +168,17 @@ seeing both ends. They are not a mixnet:
   every packet is 2114 bytes on the wire whatever it carries.
 - **Fairness.** A relay's bandwidth limit is shared by all senders; one busy
   sender can use it up for the rest.
+- **Fast relays.** A relay names the issuer it redeems in its own
+  advert, and nothing but its word backs that: a node that claims the real
+  issuer is preferred by token holders' rendezvous, sees those routes, and
+  can spend their tokens at a real fast relay. The claim steers only callers
+  holding that issuer's tokens, at random among the relays making it;
+  callers without tokens ignore it. An issuer-signed list of fast relays
+  would close this. Each fast relay keeps its own spent set,
+  so a token spent at one can still be spent once at another; operators
+  that want one set across their relays must share it. A pass is named by
+  a random id in every packet, which ties the packets of one route together
+  at that relay, as the route's timing already does.
 
 ### TUN fragmentation edge cases
 
