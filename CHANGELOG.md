@@ -27,6 +27,17 @@ resolved them must keep resolving them.
   learns which hop failed (codes -16 to -19, event 13). Onion keys and
   relay consent travel in a new signed `onion_advert` gossip envelope that
   carries no address; peer announcements are unchanged. See docs/API.md, Onion Routes, and docs/KNOWN_LIMITATIONS.md.
+- **Onion rendezvous.** Two ends reach each other over onion routes without
+  either learning the other's node id or address: each registers a mailbox
+  with a fresh id and onion key at a relay it keeps a session with, and the
+  other routes to that mailbox through its own relay
+  (`OpenOnionRendezvous` / `OpenOnionRendezvousRoute`, FFI
+  `Moss_OpenOnionRendezvous` / `Moss_OpenOnionRendezvousRoute` /
+  `Moss_CloseOnionRendezvous`). Relays declare an operator
+  (`onion_relay.operator`, at most 64 bytes, in the signed advert; Go's
+  `SetOnionRelay` returns an error for a longer one), routes can require
+  distinct operators, and `Moss_OnionRouteRelays` reports a route's relays
+  with their operators.
 
 
 ## [0.8.32] - 2026-09-16

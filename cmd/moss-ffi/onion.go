@@ -7,6 +7,7 @@ typedef int64_t MossHandle;
 import "C"
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -75,6 +76,77 @@ func Moss_OnionRoute(handle C.MossHandle, peerID *C.char) *C.char {
 	return C.CString(strings.Join(relays, ","))
 }
 
+// Moss_OpenOnionRendezvous registers a fresh rendezvous mailbox at a
+// consenting relay and returns its address ("<mailbox>.<relay>.<key>" in
+// hex) for the other end, or NULL with Moss_LastError set. avoid, when not
+// NULL or empty, is the other end's address: its relay is never chosen, nor
+// any relay of its operator when distinctOperators is 1. It blocks for up to
+// timeoutMS. Free the string with Moss_Free.
+//
+//export Moss_OpenOnionRendezvous
+func Moss_OpenOnionRendezvous(handle C.MossHandle, avoid *C.char, distinctOperators C.int32_t, timeoutMS C.int32_t) *C.char {
+	address, code := openOnionRendezvous(int64(handle), cString(avoid), distinctOperators == 1, time.Duration(timeoutMS)*time.Millisecond)
+	if code != mesh.MOSS_OK {
+		return nil
+	}
+	return C.CString(address)
+}
+
+// Moss_CloseOnionRendezvous forgets the rendezvous at address.
+//
+//export Moss_CloseOnionRendezvous
+func Moss_CloseOnionRendezvous(handle C.MossHandle, address *C.char) C.int32_t {
+	node, code := getNode(int64(handle))
+	if code != mesh.MOSS_OK {
+		return C.int32_t(code)
+	}
+	if address == nil {
+		return C.int32_t(mesh.MOSS_ERR_CONFIG_INVALID)
+	}
+	node.CloseOnionRendezvous(C.GoString(address))
+	return C.int32_t(mesh.MOSS_OK)
+}
+
+// Moss_OpenOnionRendezvousRoute builds and confirms a route from this node's
+// rendezvous at local to the other end's at remote, over hops relays (0 for
+// 2, at most 3), all of distinct operators when distinctOperators is 1. The
+// route is then known by remote's mailbox id, the first field of its
+// address: Moss_SendOnion, Moss_OnionRoute and Moss_CloseOnionRoute take
+// that id, and the other end's packets arrive under it. It blocks for up to
+// timeoutMS.
+//
+//export Moss_OpenOnionRendezvousRoute
+func Moss_OpenOnionRendezvousRoute(handle C.MossHandle, local, remote *C.char, hops, distinctOperators, timeoutMS C.int32_t) C.int32_t {
+	if local == nil || remote == nil {
+		return C.int32_t(mesh.MOSS_ERR_CONFIG_INVALID)
+	}
+	opts := mesh.OnionRouteOptions{Hops: int(hops), DistinctOperators: distinctOperators == 1}
+	return C.int32_t(openOnionRendezvousRoute(int64(handle), C.GoString(local), C.GoString(remote), opts, time.Duration(timeoutMS)*time.Millisecond))
+}
+
+// Moss_OnionRouteRelays returns the relays of the open route to peerID as a
+// JSON array of {"id","operator"} in route order, "[]" when none is open, or
+// NULL for an unknown handle. Free the string with Moss_Free.
+//
+//export Moss_OnionRouteRelays
+func Moss_OnionRouteRelays(handle C.MossHandle, peerID *C.char) *C.char {
+	node, code := getNode(int64(handle))
+	if code != mesh.MOSS_OK || peerID == nil {
+		return nil
+	}
+	relays, _ := node.OnionRouteRelays(C.GoString(peerID))
+	if relays == nil {
+		relays = []mesh.OnionRelayInfo{}
+	}
+	encoded, err := json.Marshal(relays)
+	if err != nil {
+		return nil
+	}
+	return C.CString(string(encoded))
+}
+
+// setOnionRelay keeps the operator the node was configured with: hosts
+// change consent and budget, the operator belongs to whoever runs the relay.
 func setOnionRelay(handle int64, enabled int32, maxBandwidthKBPS int) int32 {
 	node, code := getNode(handle)
 	if code != mesh.MOSS_OK {
@@ -83,8 +155,29 @@ func setOnionRelay(handle int64, enabled int32, maxBandwidthKBPS int) int32 {
 	if (enabled != 0 && enabled != 1) || maxBandwidthKBPS < 0 {
 		return mesh.MOSS_ERR_CONFIG_INVALID
 	}
-	node.SetOnionRelay(mesh.OnionRelayConfig{Enabled: enabled == 1, MaxBandwidthKBPS: maxBandwidthKBPS})
+	relay := node.OnionRelay()
+	relay.Enabled, relay.MaxBandwidthKBPS = enabled == 1, maxBandwidthKBPS
+	if node.SetOnionRelay(relay) != nil {
+		return mesh.MOSS_ERR_CONFIG_INVALID
+	}
 	return mesh.MOSS_OK
+}
+
+func openOnionRendezvous(handle int64, avoid string, distinct bool, timeout time.Duration) (string, int32) {
+	node, code := getNode(handle)
+	if code != mesh.MOSS_OK {
+		return "", code
+	}
+	address, err := node.OpenOnionRendezvous(mesh.OnionRendezvousOptions{Avoid: avoid, DistinctOperators: distinct}, timeout)
+	return address, onionErrorCode(err)
+}
+
+func openOnionRendezvousRoute(handle int64, local, remote string, opts mesh.OnionRouteOptions, timeout time.Duration) int32 {
+	node, code := getNode(handle)
+	if code != mesh.MOSS_OK {
+		return code
+	}
+	return onionErrorCode(node.OpenOnionRendezvousRoute(local, remote, opts, timeout))
 }
 
 func openOnionRoute(handle int64, peerID string, hops int, relays string, timeout time.Duration) int32 {
@@ -124,6 +217,8 @@ func onionErrorCode(err error) int32 {
 		return mesh.MOSS_ERR_ONION_NOT_OPEN
 	case errors.Is(err, mesh.ErrOnionPayloadTooLarge):
 		return mesh.MOSS_ERR_MESSAGE_TOO_LARGE
+	case errors.Is(err, mesh.ErrOnionAddressInvalid):
+		return mesh.MOSS_ERR_CONFIG_INVALID
 	}
 	return mesh.MOSS_ERR_INTERNAL
 }

@@ -59,10 +59,24 @@ const (
 	// the hop that originated it and re-wrapped by every hop on the way back.
 	TypeOnionReply EnvelopeType = "onion_reply"
 	// TypeOnionAdvert carries one peer's onion key (AdvertisedOnionKey) and
-	// its owner's relay consent (AdvertisedOnionRelay), issued at Sequence
-	// (Unix nanoseconds) and signed by AdvertisedPeerID in Signature. It is
-	// flooded like a peer announcement but carries no address.
+	// its owner's relay consent (AdvertisedOnionRelay) and operator
+	// (AdvertisedOnionOperator), issued at Sequence (Unix nanoseconds) and
+	// signed by AdvertisedPeerID in Signature. It is flooded like a peer
+	// announcement but carries no address.
 	TypeOnionAdvert EnvelopeType = "onion_advert"
+	// TypeOnionMailbox asks a consenting relay to hold a rendezvous mailbox:
+	// packets whose relay layer names the mailbox id (AdvertisedPeerID) go to
+	// the session that registered it, and nowhere else. Signature is the
+	// mailbox key's signature over the relay and the mailbox, so nobody can
+	// claim a mailbox they hold no key for.
+	TypeOnionMailbox EnvelopeType = "onion_mailbox"
+	// TypeOnionMailboxAck answers a TypeOnionMailbox with the same RequestID;
+	// Payload is one status byte.
+	TypeOnionMailboxAck EnvelopeType = "onion_mailbox_ack"
+	// TypeOnionMailboxPacket is a TypeOnion packet a relay passes down the
+	// session that registered the mailbox AdvertisedPeerID. The receiver
+	// opens it only with that mailbox's key, never with its node's.
+	TypeOnionMailboxPacket EnvelopeType = "onion_mailbox_packet"
 
 	// Overlay (Kademlia) lookup. Only publicly reachable nodes answer these —
 	// a query cannot be delivered to a node nobody can dial — but any node,
@@ -109,11 +123,12 @@ type Envelope struct {
 	AdvertisedRelayCapable bool         `json:"advertised_relay_capable,omitempty"`
 	AdvertisedNoiseStatic  []byte       `json:"advertised_noise_static,omitempty"`
 	AdvertisedSignature    []byte       `json:"advertised_signature,omitempty"`
-	// AdvertisedOnionKey and AdvertisedOnionRelay are the payload of a
-	// TypeOnionAdvert.
-	AdvertisedOnionKey   []byte `json:"advertised_onion_key,omitempty"`
-	AdvertisedOnionRelay bool   `json:"advertised_onion_relay,omitempty"`
-	Reachable            bool   `json:"reachable,omitempty"`
+	// AdvertisedOnionKey, AdvertisedOnionRelay and AdvertisedOnionOperator
+	// are the payload of a TypeOnionAdvert.
+	AdvertisedOnionKey      []byte `json:"advertised_onion_key,omitempty"`
+	AdvertisedOnionRelay    bool   `json:"advertised_onion_relay,omitempty"`
+	AdvertisedOnionOperator string `json:"advertised_onion_operator,omitempty"`
+	Reachable               bool   `json:"reachable,omitempty"`
 	// Signature is the sender's Ed25519 signature over the envelope's
 	// meaning: TypePublish signs the publish sender payload (see
 	// publishSenderSignaturePayload), TypeRoomInvite signs the invite

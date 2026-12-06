@@ -13,7 +13,7 @@ import (
 func signedAs(node *Node, peerID string) onionAdvert {
 	advert := node.onion.localAdvert()
 	advert.peerID = peerID
-	advert.signature = node.identity.Sign(onionAdvertPayload(advert.peerID, advert.key, advert.relay, advert.issued))
+	advert.signature = node.identity.Sign(onionAdvertPayload(advert.peerID, advert.key, advert.relay, advert.operator, advert.issued))
 	return advert
 }
 
@@ -51,5 +51,22 @@ func TestOnionRouteRefusesAHopCountOutOfRange(t *testing.T) {
 		if !errors.Is(err, ErrOnionNoRoute) {
 			t.Fatalf("hops %d: err = %v, want ErrOnionNoRoute", hops, err)
 		}
+	}
+}
+
+func TestOnionRelayRefusesAnOperatorPeersWouldDrop(t *testing.T) {
+	long := strings.Repeat("o", onionOperatorLimit+1)
+	cfg := isolatedTestConfig("onion-" + t.Name())
+	cfg.OnionRelay = OnionRelayConfig{Enabled: true, Operator: long}
+	if _, err := NewNode("mesh-onion", nil, cfg); err == nil {
+		t.Fatal("NewNode accepted an operator name peers would drop")
+	}
+
+	node := newOnionNet(t).start(onionNodeSpec{relay: true, operator: "ops"})
+	if err := node.SetOnionRelay(OnionRelayConfig{Enabled: true, Operator: long}); err == nil {
+		t.Fatal("SetOnionRelay accepted an operator name peers would drop")
+	}
+	if got := node.OnionRelay().Operator; got != "ops" {
+		t.Fatalf("operator = %q after a refused change, want %q", got, "ops")
 	}
 }

@@ -33,6 +33,15 @@ type onionState struct {
 	sent      *legTable[*onionSent]
 	forwarded *legTable[*onionForward]
 	tap       func(onionTapEvent)
+
+	// rendezvous are the mailboxes this node holds, by mailbox id; guard is
+	// the relay the last one waited at.
+	rendezvous map[string]*onionRendezvous
+	guard      string
+	// mailboxes are the ones this node holds as a relay for others.
+	mailboxes *legTable[*onionMailbox]
+	// acks wait for relays' answers to this node's mailbox registrations.
+	acks map[string]chan byte
 }
 
 // onionSent is the sender's memory of one packet: how to open its reply.
@@ -61,17 +70,23 @@ type onionTapEvent struct {
 }
 
 func newOnionState(seed []byte, relay OnionRelayConfig) (*onionState, error) {
+	if err := relay.check(); err != nil {
+		return nil, err
+	}
 	key, err := onion.DeriveKey(seed)
 	if err != nil {
 		return nil, err
 	}
 	state := &onionState{
-		key:       key,
-		dials:     make(chan struct{}, onionDialSlots),
-		directory: newOnionDirectory(),
-		routes:    make(map[string]*onionRoute),
-		sent:      newLegTable[*onionSent](onionLegWindow),
-		forwarded: newLegTable[*onionForward](onionLegWindow),
+		key:        key,
+		dials:      make(chan struct{}, onionDialSlots),
+		directory:  newOnionDirectory(),
+		routes:     make(map[string]*onionRoute),
+		sent:       newLegTable[*onionSent](onionLegWindow),
+		forwarded:  newLegTable[*onionForward](onionLegWindow),
+		rendezvous: make(map[string]*onionRendezvous),
+		mailboxes:  newLegTable[*onionMailbox](onionMailboxLimit),
+		acks:       make(map[string]chan byte),
 	}
 	state.setRelay(relay)
 	return state, nil
@@ -130,6 +145,58 @@ func (s *onionState) currentTap() func(onionTapEvent) {
 	return s.tap
 }
 
+// keepRendezvous holds rendezvous and makes its relay the guard.
+func (s *onionState) keepRendezvous(rendezvous *onionRendezvous) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rendezvous[rendezvous.address.mailbox] = rendezvous
+	s.guard = rendezvous.address.relay
+}
+
+func (s *onionState) dropRendezvous(mailbox string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.rendezvous, mailbox)
+}
+
+func (s *onionState) rendezvousAt(mailbox string) *onionRendezvous {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.rendezvous[mailbox]
+}
+
+func (s *onionState) currentGuard() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.guard
+}
+
+func (s *onionState) awaitMailboxAck(request string) chan byte {
+	answer := make(chan byte, 1)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.acks[request] = answer
+	return answer
+}
+
+func (s *onionState) forgetMailboxAck(request string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.acks, request)
+}
+
+func (s *onionState) answerMailbox(request string, code byte) {
+	s.mu.Lock()
+	answer := s.acks[request]
+	s.mu.Unlock()
+	if answer != nil {
+		select {
+		case answer <- code:
+		default:
+		}
+	}
+}
+
 // newLegID names one link of one packet. Every hop draws its own, so the ids
 // on two links of a route have nothing in common.
 func newLegID() string {
@@ -163,6 +230,14 @@ func (t *legTable[V]) put(id string, value V) {
 		t.next = (t.next + 1) % t.limit
 	}
 	t.entries[id] = value
+}
+
+// get returns the entry for id, leaving it in place.
+func (t *legTable[V]) get(id string) (V, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	value, ok := t.entries[id]
+	return value, ok
 }
 
 // take removes and returns the entry for id when accept approves it.

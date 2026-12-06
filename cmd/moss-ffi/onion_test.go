@@ -1,11 +1,13 @@
 package main
 
 import (
+	"encoding/hex"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/redstone-md/moss/internal/mesh"
+	"github.com/redstone-md/moss/internal/onion"
 )
 
 func startFFIOnionNode(t *testing.T, config string) int64 {
@@ -72,5 +74,34 @@ func TestFFIOnionFailuresHaveTheirOwnCodes(t *testing.T) {
 	hop := &mesh.OnionHopError{Hop: 2, Relays: 2, Reason: mesh.OnionHopUnreachable}
 	if code := onionErrorCode(hop); code != mesh.MOSS_ERR_ONION_HOP_FAILED {
 		t.Fatalf("a hop failure maps to %d", code)
+	}
+}
+
+// A host meets the other end of a call at rendezvous: it gets an address to
+// hand over, opens a route by the other end's address, and reads which
+// relays, and whose, carry it.
+func TestFFIRendezvousRouteIsOpenedByAddressAndKeptByMailbox(t *testing.T) {
+	relay := startFFIOnionNode(t, `{`+ffiOnionBase+`,"onion_relay":{"enabled":true,"operator":"mosh"}}`)
+	first := registry[relay]
+	if first.OnionRelay().Operator != "mosh" {
+		t.Fatalf("config operator parsed as %+v", first.OnionRelay())
+	}
+	if code := setOnionRelay(relay, 1, 64); code != mesh.MOSS_OK || first.OnionRelay().Operator != "mosh" {
+		t.Fatalf("a runtime consent change dropped the operator: %+v", first.OnionRelay())
+	}
+
+	if _, code := openOnionRendezvous(relay, "not an address", false, time.Second); code != mesh.MOSS_ERR_CONFIG_INVALID {
+		t.Fatalf("a malformed avoid address returned %d", code)
+	}
+	if _, code := openOnionRendezvous(relay, "", false, time.Second); code != mesh.MOSS_ERR_ONION_NO_ROUTE {
+		t.Fatalf("a rendezvous with no other relay known returned %d", code)
+	}
+	key, err := onion.DeriveKey([]byte("someone else's rendezvous"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := strings.Repeat("ab", 32) + "." + strings.Repeat("cd", 32) + "." + hex.EncodeToString(key.Public())
+	if code := openOnionRendezvousRoute(relay, address, address, mesh.OnionRouteOptions{}, time.Second); code != mesh.MOSS_ERR_ONION_NO_ROUTE {
+		t.Fatalf("a route from a rendezvous this node does not hold returned %d", code)
 	}
 }

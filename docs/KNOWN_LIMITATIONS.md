@@ -127,9 +127,11 @@ seeing both ends. They are not a mixnet:
 - **Timing.** Packets are forwarded at once, without mixing, delays or cover
   traffic. Someone who watches the first and the last relay, or runs both,
   can match the two ends by timing and volume.
-- **Operators.** Relays are distinct nodes, not distinct operators. A route
-  over relays run by one party gives that party both ends. A host that cares
-  names its relays (`relays` / `OnionRouteOptions.Relays`).
+- **Operators.** A route is of distinct operators only when asked
+  (`distinct_operators`), and an operator is what a relay declares
+  (`onion_relay.operator`), like Tor's relay family. It keeps honest
+  operators apart; one party running many relays under different names, or
+  none, still gets both ends of a route through two of them.
 - **Directory.** Onion keys and relay consent travel in flooded onion
   adverts, a new gossip type that older nodes neither read nor forward. A
   sender can only route through relays and to targets whose advert reached
@@ -148,10 +150,17 @@ seeing both ends. They are not a mixnet:
   deliver its payload to the target a second time, under the original
   sender's valid signature. Applications must reject duplicates themselves
   (DTLS-SRTP and MLS already do).
-- **Sender's own node.** Onion routes do not stop ordinary peer discovery: a
-  sender whose node learns the target's address may still open a direct
-  session to it, which shows each side the other's address regardless of
-  the route. Hiding addresses from discovery is a separate change.
+- **Sender's own node.** A route to a node id names that id to the sender,
+  and any node id can be dialled, so it hides only the sender. Rendezvous
+  hide both ends: no address names a node, and their ids appear in no table.
+  Ordinary peer discovery still runs beside them; a node that learns
+  another's id some other way can still dial it.
+- **Rendezvous relay.** Each end's relay holds its session and so sees its
+  address, as a Tor guard does. An end keeps its relay across rendezvous
+  while the relay qualifies, so a peer cannot redraw it by calling again;
+  a peer that runs relays can still wait for an end to land on one of them
+  when its relay goes away. Mailboxes live only as long as the registering
+  session, and a relay holds at most 1024 of them.
 - **UDP carriers.** An onion envelope is about 3 KB. On a datagram session a
   sender or relay moves the next hop to a stream carrier when it can, but
   until then packets ride IP fragments, which some paths drop.
