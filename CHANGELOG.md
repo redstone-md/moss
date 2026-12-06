@@ -48,11 +48,6 @@ resolved them must keep resolving them.
   registrations and the packets a relay passes down to a mailbox carry its id
   in `mailbox` instead of `advertised_peer_id`. Relays and clients of the
   two layouts do not reach each other's mailboxes, so they move together.
-
-
-## [0.8.32] - 2026-09-16
-
-### Changed
 - **Fast relays.** A consenting relay can pin a Privacy Pass issuer
   (`onion_relay.fast`, RFC 9578 token type 2) and name that issuer's key id
   in its signed advert.
@@ -75,6 +70,11 @@ resolved them must keep resolving them.
   way round, so relays and clients move together. Operator tags stay
   self-declared: one party running several untagged relays still counts as
   several operators.
+
+
+## [0.8.32] - 2026-09-16
+
+### Changed
 - **Masq (the peer-to-peer uTLS Chrome masquerade) is now on by default —
   opt-out, not opt-in.** `mesh.DefaultConfig()` returns
   `MasqConfig{Enabled: true, CoverSNI: "en.wikipedia.org"}`, so every direct
