@@ -54,29 +54,7 @@ func Moss_SendOnion(handle C.MossHandle, peerID *C.char, data *C.uint8_t, length
 //
 //export Moss_CloseOnionRoute
 func Moss_CloseOnionRoute(handle C.MossHandle, peerID *C.char) C.int32_t {
-	node, code := getNode(int64(handle))
-	if code != mesh.MOSS_OK {
-		return C.int32_t(code)
-	}
-	if peerID == nil {
-		return C.int32_t(mesh.MOSS_ERR_CONFIG_INVALID)
-	}
-	node.CloseOnionRoute(C.GoString(peerID))
-	return C.int32_t(mesh.MOSS_OK)
-}
-
-// Moss_OnionRoute returns the relays of the open route to peerID as
-// comma-separated hex ids in route order, "" when none is open, or NULL for
-// an unknown handle. Free the string with Moss_Free.
-//
-//export Moss_OnionRoute
-func Moss_OnionRoute(handle C.MossHandle, peerID *C.char) *C.char {
-	node, code := getNode(int64(handle))
-	if code != mesh.MOSS_OK || peerID == nil {
-		return nil
-	}
-	relays, _ := node.OnionRoute(C.GoString(peerID))
-	return C.CString(strings.Join(relays, ","))
+	return C.int32_t(closeOnion(int64(handle), peerID, (*mesh.Node).CloseOnionRoute))
 }
 
 // Moss_OpenOnionRendezvous registers a fresh rendezvous mailbox at a
@@ -117,22 +95,27 @@ func heapStringOrNull(address string) *C.char {
 //
 //export Moss_CloseOnionRendezvous
 func Moss_CloseOnionRendezvous(handle C.MossHandle, address *C.char) C.int32_t {
-	node, code := getNode(int64(handle))
+	return C.int32_t(closeOnion(int64(handle), address, (*mesh.Node).CloseOnionRendezvous))
+}
+
+// closeOnion is the body of both close exports: it hands name to close.
+func closeOnion(handle int64, name *C.char, close func(*mesh.Node, string)) int32 {
+	node, code := getNode(handle)
 	if code != mesh.MOSS_OK {
-		return C.int32_t(code)
+		return code
 	}
-	if address == nil {
-		return C.int32_t(mesh.MOSS_ERR_CONFIG_INVALID)
+	if name == nil {
+		return mesh.MOSS_ERR_CONFIG_INVALID
 	}
-	node.CloseOnionRendezvous(C.GoString(address))
-	return C.int32_t(mesh.MOSS_OK)
+	close(node, C.GoString(name))
+	return mesh.MOSS_OK
 }
 
 // Moss_OpenOnionRendezvousRoute builds and confirms a route from this node's
 // rendezvous at local to the other end's at remote, over hops relays (0 for
 // 2, at most 3), all of distinct operators when distinctOperators is 1. The
 // route is then known by remote's mailbox id, the first field of its
-// address: Moss_SendOnion, Moss_OnionRoute and Moss_CloseOnionRoute take
+// address: Moss_SendOnion, Moss_OnionRouteRelays and Moss_CloseOnionRoute take
 // that id, and the other end's packets arrive under it. It blocks for up to
 // timeoutMS.
 //

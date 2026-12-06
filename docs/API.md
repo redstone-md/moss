@@ -485,25 +485,18 @@ fires and the next send returns `MOSS_ERR_ONION_HOP_FAILED` (-17) and closes
 the route; reopen it to continue. A relay that silently drops packets is not
 detected.
 
-### `Moss_CloseOnionRoute` / `Moss_OnionRoute`
+### `Moss_CloseOnionRoute` / `Moss_OnionRouteRelays`
 
 ```c
 int32_t Moss_CloseOnionRoute(MossHandle handle, const char* peer_id);
-char*   Moss_OnionRoute(MossHandle handle, const char* peer_id);
+char*   Moss_OnionRouteRelays(MossHandle handle, const char* peer_id);
 ```
 
-`Moss_CloseOnionRoute` forgets the route. `Moss_OnionRoute` returns the
-relays of the open route as comma-separated hex ids in route order, `""`
-when none is open, or `NULL` for an unknown handle; free it with
-`Moss_Free`.
-
-```c
-char* Moss_OnionRouteRelays(MossHandle handle, const char* peer_id);
-```
-
-Returns the same relays as a JSON array of `{"id","operator"}`, `[]` when
-none is open. It is what a host shows when it says whose nodes carry a
-call.
+`Moss_CloseOnionRoute` forgets the route. `Moss_OnionRouteRelays` returns
+the relays of the open route in route order as a JSON array of
+`{"id","operator"}`, `[]` when none is open, or `NULL` for an unknown
+handle; free it with `Moss_Free`. It is what a host shows when it says
+whose nodes carry a call.
 
 ### Rendezvous
 
@@ -551,7 +544,7 @@ with `distinct_operators` set neither is a relay of the same operator.
 2, at most 3), all of distinct operators when `distinct_operators` is `1`.
 It refuses (`MOSS_ERR_ONION_NO_ROUTE`) when both ends wait at one relay.
 The route is then known by `remote`'s mailbox id, the first field of its
-address: `Moss_SendOnion`, `Moss_OnionRoute`, `Moss_OnionRouteRelays`,
+address: `Moss_SendOnion`, `Moss_OnionRouteRelays`,
 `Moss_CloseOnionRoute` and event 13 use it, and `remote`'s packets arrive
 under it. The payload limit is one byte below a route to a node id.
 `Moss_CloseOnionRendezvous` forgets a mailbox; its relay drops the entry
@@ -652,7 +645,7 @@ The Go API is `OpenOnionRoute(peerID, OnionRouteOptions{Hops, Relays,
 DistinctOperators}, timeout)` (with `DistinctOperators`, named or picked,
 no two relays and the target share an operator), `OpenOnionRendezvous`,
 `OpenOnionRendezvousRoute`, `CloseOnionRendezvous`, `SendOnion`,
-`CloseOnionRoute`, `OnionRoute`, `OnionRouteRelays`, `SetOnionRelay`,
+`CloseOnionRoute`, `OnionRouteRelays`, `SetOnionRelay`,
 `OnionRelay`, `Config.OnionRelay` and `Config.OnionFastAuthority`; failures are `*OnionHopError` (with
 `Hop`, `Relays` and `Reason`), `ErrOnionNoRoute`, `ErrOnionTimeout`,
 `ErrOnionNotOpen`, `ErrOnionPayloadTooLarge`, `ErrOnionAddressInvalid` and

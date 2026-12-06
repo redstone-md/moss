@@ -13,7 +13,7 @@ import (
 // relays, of an operator neither end's relay has when DistinctOperators is
 // set. Packets are signed by local's mailbox key, so the peer receives them
 // under local's mailbox id. The route is kept under remote's mailbox id for
-// SendOnion, OnionRoute and CloseOnionRoute.
+// SendOnion, OnionRouteRelays and CloseOnionRoute.
 func (n *Node) OpenOnionRendezvousRoute(local, remote string, opts OnionRouteOptions, timeout time.Duration) error {
 	return n.NoteError(n.openOnionRendezvousRoute(local, remote, opts, timeout))
 }

@@ -167,8 +167,8 @@ func (n *Node) CloseOnionRoute(target string) {
 	n.onion.mu.Unlock()
 }
 
-// OnionRoute returns the relays of the open route to target, in order.
-func (n *Node) OnionRoute(target string) ([]string, bool) {
+// openRelays returns the relays of the open route to target, in order.
+func (n *Node) openRelays(target string) ([]string, bool) {
 	n.onion.mu.Lock()
 	defer n.onion.mu.Unlock()
 	route := n.onion.routes[target]
@@ -187,7 +187,7 @@ type OnionRelayInfo struct {
 // OnionRouteRelays returns the relays of the open route to target, in order,
 // each with the operator its advert declares ("" for none).
 func (n *Node) OnionRouteRelays(target string) ([]OnionRelayInfo, bool) {
-	relays, ok := n.OnionRoute(target)
+	relays, ok := n.openRelays(target)
 	if !ok {
 		return nil, false
 	}

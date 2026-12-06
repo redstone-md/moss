@@ -86,11 +86,6 @@ func (n *Node) CloseOnionRoute(peerID string) {
 	n.inner.CloseOnionRoute(peerID)
 }
 
-// OnionRoute returns the relays of the open route to peerID, in order.
-func (n *Node) OnionRoute(peerID string) ([]string, bool) {
-	return n.inner.OnionRoute(peerID)
-}
-
 // SetOnionRelay changes the relay consent and budget at runtime.
 func (n *Node) SetOnionRelay(relay OnionRelayConfig) {
 	n.inner.SetOnionRelay(relay)

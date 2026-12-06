@@ -41,8 +41,8 @@ func TestOnionPacketReachesTargetOverTwoRelays(t *testing.T) {
 	if string(sink.got[0]) != "over two relays" || sink.senders[0] != onionID(sender) {
 		t.Fatalf("target got %q from %s", sink.got[0], sink.senders[0])
 	}
-	relays, _ := sender.OnionRoute(onionID(target))
-	if len(relays) != 2 || relays[0] != onionID(hops[0]) || relays[1] != onionID(hops[1]) {
+	relays, _ := sender.OnionRouteRelays(onionID(target))
+	if len(relays) != 2 || relays[0].ID != onionID(hops[0]) || relays[1].ID != onionID(hops[1]) {
 		t.Fatalf("route runs through %v", relays)
 	}
 	assertNoSession(t, sender, target)
