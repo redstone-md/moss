@@ -18,6 +18,11 @@ type SpentSet struct {
 	seen  map[[nonceSize]byte]struct{}
 	file  *os.File
 	limit int
+	// saved is how many bytes of file hold whole nonces. broken is set
+	// once a failed append could not be cut back to saved: the nonces
+	// after the tear would read wrong, so the set refuses every token.
+	saved  int64
+	broken bool
 }
 
 // spentLimit bounds the nonces one set holds. Past it the set refuses every
@@ -36,20 +41,32 @@ func OpenSpentSet(path string) (*SpentSet, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open spent tokens: %w", err)
 	}
-	var nonce [nonceSize]byte
-	for {
-		_, err := io.ReadFull(file, nonce[:])
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			_ = file.Close()
-			return nil, fmt.Errorf("read spent tokens: %w", err)
-		}
-		set.seen[nonce] = struct{}{}
+	if err := set.load(file); err != nil {
+		_ = file.Close()
+		return nil, fmt.Errorf("read spent tokens: %w", err)
 	}
 	set.file = file
 	return set, nil
+}
+
+// load reads the whole nonces in file. A shorter tail is an append a crash
+// cut short, whose token was never accepted: it is cut off, so the next
+// append starts on a whole nonce.
+func (s *SpentSet) load(file *os.File) error {
+	var nonce [nonceSize]byte
+	for {
+		_, err := io.ReadFull(file, nonce[:])
+		switch {
+		case errors.Is(err, io.EOF):
+			return nil
+		case errors.Is(err, io.ErrUnexpectedEOF):
+			return file.Truncate(s.saved)
+		case err != nil:
+			return err
+		}
+		s.seen[nonce] = struct{}{}
+		s.saved += nonceSize
+	}
 }
 
 // Spend records nonce and reports whether it was new. A nonce that cannot
@@ -61,12 +78,28 @@ func (s *SpentSet) Spend(nonce [nonceSize]byte) bool {
 	if _, spent := s.seen[nonce]; spent || len(s.seen) >= s.limit {
 		return false
 	}
-	if s.file != nil {
-		if _, err := s.file.Write(nonce[:]); err != nil || s.file.Sync() != nil {
-			return false
-		}
+	if s.file != nil && !s.save(nonce) {
+		return false
 	}
 	s.seen[nonce] = struct{}{}
+	return true
+}
+
+// save appends nonce to the file and syncs it. A failed append is cut back
+// to the last whole nonce, so a later one does not land after a torn one.
+func (s *SpentSet) save(nonce [nonceSize]byte) bool {
+	if s.broken {
+		return false
+	}
+	_, err := s.file.Write(nonce[:])
+	if err == nil {
+		err = s.file.Sync()
+	}
+	if err != nil {
+		s.broken = s.file.Truncate(s.saved) != nil
+		return false
+	}
+	s.saved += nonceSize
 	return true
 }
 

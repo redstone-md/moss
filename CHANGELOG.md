@@ -34,7 +34,8 @@ resolved them must keep resolving them.
   (`OpenOnionRendezvous` / `OpenOnionRendezvousRoute`, FFI
   `Moss_OpenOnionRendezvous` / `Moss_OpenOnionRendezvousRoute` /
   `Moss_CloseOnionRendezvous`). Relays declare an operator
-  (`onion_relay.operator`, in the signed advert), routes can require
+  (`onion_relay.operator`, at most 64 bytes, in the signed advert; Go's
+  `SetOnionRelay` returns an error for a longer one), routes can require
   distinct operators, and `Moss_OnionRouteRelays` reports a route's relays
   with their operators.
 

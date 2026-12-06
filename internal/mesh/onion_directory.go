@@ -3,6 +3,7 @@ package mesh
 import (
 	"encoding/binary"
 	"encoding/hex"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -86,13 +87,15 @@ func (a onionAdvert) envelope() gossip.Envelope {
 }
 
 // onionAdvertFromEnvelope returns the advert env carries when its signature
-// by the advertised peer checks out.
+// by the advertised peer checks out. The peer id must be in the lowercase
+// hex every node writes: another spelling of the same key would otherwise
+// sit in the directory as a relay of its own that no route can reach.
 func onionAdvertFromEnvelope(env gossip.Envelope) (onionAdvert, bool) {
 	if !onion.ValidPublic(env.AdvertisedOnionKey) || len(env.AdvertisedOnionOperator) > onionOperatorLimit || len(env.AdvertisedOnionFastCert) > fastCertSize {
 		return onionAdvert{}, false
 	}
 	publicKey, err := hex.DecodeString(env.AdvertisedPeerID)
-	if err != nil {
+	if err != nil || hex.EncodeToString(publicKey) != env.AdvertisedPeerID {
 		return onionAdvert{}, false
 	}
 	payload := onionAdvertPayload(env.AdvertisedPeerID, env.AdvertisedOnionKey, env.AdvertisedOnionRelay, env.AdvertisedOnionFastIssuer, env.AdvertisedOnionFastCert, env.AdvertisedOnionOperator, env.Sequence)
@@ -111,8 +114,9 @@ func onionAdvertFromEnvelope(env gossip.Envelope) (onionAdvert, bool) {
 	}, true
 }
 
-// onionDirectory holds the freshest advert per peer, oldest learned first
-// out once full.
+// onionDirectory holds the freshest advert per peer. order runs from the
+// least to the most recently learned or refreshed peer; the least recent
+// goes first once the directory is full.
 type onionDirectory struct {
 	mu      sync.Mutex
 	adverts map[string]onionAdvert
@@ -133,13 +137,13 @@ func (d *onionDirectory) learn(advert onionAdvert) bool {
 	if known && advert.issued <= current.issued {
 		return false
 	}
-	if !known {
-		if len(d.order) >= onionDirectoryLimit {
-			delete(d.adverts, d.order[0])
-			d.order = d.order[1:]
-		}
-		d.order = append(d.order, advert.peerID)
+	if known {
+		d.order = slices.DeleteFunc(d.order, func(id string) bool { return id == advert.peerID })
+	} else if len(d.order) >= onionDirectoryLimit {
+		delete(d.adverts, d.order[0])
+		d.order = d.order[1:]
 	}
+	d.order = append(d.order, advert.peerID)
 	d.adverts[advert.peerID] = advert
 	return true
 }
@@ -154,7 +158,8 @@ func (d *onionDirectory) snapshot() map[string]onionAdvert {
 	return entries
 }
 
-// newest returns up to limit adverts, most recently issued first.
+// newest returns up to limit adverts, most recently learned or refreshed
+// first.
 func (d *onionDirectory) newest(limit int) []onionAdvert {
 	d.mu.Lock()
 	defer d.mu.Unlock()

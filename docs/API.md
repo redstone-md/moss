@@ -421,7 +421,8 @@ reason.
 Relays are nodes whose owner opted in (`onion_relay.enabled`, off by
 default, or `Moss_SetOnionRelay`). Every node floods an onion advert: its
 public onion key, that consent and its declared operator
-(`onion_relay.operator`, empty for a node that is its own operator), signed
+(`onion_relay.operator`, at most 64 bytes, empty for a node that is its own
+operator; a longer one fails the node's creation), signed
 by its identity key and stamped with when it was issued, without any
 address. A sender builds routes from
 the adverts it has learned, and a newer advert replaces an older one. Sending
@@ -604,7 +605,8 @@ token: `tokens` is the
 comma-separated hex of exactly `hops` tokens (2 when `hops` is 0) in route
 order. The probe carries each relay's token in that relay's layer with a
 random pass id; the relay verifies the token, spends it once, and carries
-every later packet naming that pass on `pass_kbps` (KiB/s, 1024 when zero)
+every later packet naming that pass on `pass_kbps` (KiB/s, 1024 when zero;
+a node with less than 3, one onion packet a second, fails to start)
 apart from its shared budget. A replayed token, one of another issuer, or a
 pass the relay no longer holds (idle for 2 minutes, or the relay restarted)
 fails the hop with the reason `refused the token`; the route then has to be

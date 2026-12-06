@@ -76,6 +76,9 @@ type onionTapEvent struct {
 }
 
 func newOnionState(seed []byte, relay OnionRelayConfig, fastAuthority string) (*onionState, error) {
+	if err := relay.check(); err != nil {
+		return nil, err
+	}
 	key, err := onion.DeriveKey(seed)
 	if err != nil {
 		return nil, err

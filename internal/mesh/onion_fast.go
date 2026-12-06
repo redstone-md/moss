@@ -198,6 +198,13 @@ func newFastRelay(config *FastRelayConfig) (*fastRelay, error) {
 	if config == nil {
 		return nil, nil
 	}
+	kbps := config.PassKBPS
+	if kbps <= 0 {
+		kbps = defaultFastPassKBPS
+	}
+	if kbps*1024 < onionWireSize {
+		return nil, fmt.Errorf("fast relay pass_kbps %d carries less than one onion packet a second", kbps)
+	}
 	key, err := base64.StdEncoding.DecodeString(config.IssuerKey)
 	if err != nil {
 		return nil, errors.New("fast relay issuer key is not base64")
@@ -213,10 +220,6 @@ func newFastRelay(config *FastRelayConfig) (*fastRelay, error) {
 	spent, err := privacypass.OpenSpentSet(config.SpentPath)
 	if err != nil {
 		return nil, err
-	}
-	kbps := config.PassKBPS
-	if kbps <= 0 {
-		kbps = defaultFastPassKBPS
 	}
 	return &fastRelay{issuer: issuer, cert: cert, spent: spent, rate: kbps * 1024, passes: make(map[[passSize]byte]*fastPass)}, nil
 }
