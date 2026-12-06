@@ -153,7 +153,7 @@ func newFastRelay(config *FastRelayConfig) (*fastRelay, error) {
 
 // redeem spends token and opens pass on it. A relay whose table is full
 // refuses with onionReplyOverLimit before it touches the token.
-func (f *fastRelay) redeem(pass [passSize]byte, token []byte) (refusal byte, ok bool) {
+func (f *fastRelay) redeem(pass [passSize]byte, token []byte) (refusal onionReply, ok bool) {
 	if !f.reserve() {
 		return onionReplyOverLimit, false
 	}
@@ -203,7 +203,7 @@ func (f *fastRelay) charge(pass [passSize]byte, size int) (known, withinLimit bo
 
 // admit spends the token a probe carries on hop's pass, then charges the
 // pass for size bytes. A relay that is not fast refuses every fast hop.
-func (f *fastRelay) admit(hop onionHop, size int) (refusal byte, ok bool) {
+func (f *fastRelay) admit(hop onionHop, size int) (refusal onionReply, ok bool) {
 	if f == nil {
 		return onionReplyTokenRefused, false
 	}

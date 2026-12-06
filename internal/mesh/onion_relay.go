@@ -10,15 +10,6 @@ import (
 	"github.com/redstone-md/moss/internal/onion"
 )
 
-// Reply codes, sealed by the hop that originates a reply.
-const (
-	onionReplyDelivered byte = iota
-	onionReplyUnreachable
-	onionReplyRefused
-	onionReplyOverLimit
-	onionReplyTokenRefused
-)
-
 // onionDialTimeout bounds a relay's dial to a next hop it has no session with.
 const onionDialTimeout = 3 * time.Second
 
@@ -207,8 +198,8 @@ func (n *Node) preferOnionStreamLater(peerID string) {
 	n.onion.withDialSlot(func() { n.preferRelayStream(peer) })
 }
 
-func (n *Node) replyOnion(peer *peerConn, leg string, ret *onion.Return, code byte) {
-	n.sendOrEnqueue(peer, gossip.Envelope{Type: gossip.TypeOnionReply, RequestID: leg, Payload: ret.Originate([]byte{code})})
+func (n *Node) replyOnion(peer *peerConn, leg string, ret *onion.Return, code onionReply) {
+	n.sendOrEnqueue(peer, gossip.Envelope{Type: gossip.TypeOnionReply, RequestID: leg, Payload: ret.Originate([]byte{byte(code)})})
 }
 
 // handleOnionReply routes a reply one link back: a relay re-wraps it for the
@@ -235,7 +226,7 @@ func (n *Node) handleOnionReply(peer *peerConn, env gossip.Envelope) {
 	if err != nil || len(msg) != 1 {
 		return
 	}
-	outcome := onionOutcome(layer, msg[0], len(sent.route.relays))
+	outcome := onionReply(msg[0]).outcome(layer, len(sent.route.relays))
 	if outcome != nil {
 		n.failOnionRoute(sent.route, outcome)
 	}
@@ -246,24 +237,4 @@ func (n *Node) handleOnionReply(peer *peerConn, env gossip.Envelope) {
 			sent.done <- nil
 		}
 	}
-}
-
-// onionOutcome reads a reply from layer (0-based; relays first, then the
-// target): nil for the target's confirmation, otherwise the failed hop.
-func onionOutcome(layer int, code byte, relays int) *OnionHopError {
-	switch code {
-	case onionReplyDelivered:
-		if layer == relays {
-			return nil
-		}
-	case onionReplyUnreachable:
-		return &OnionHopError{Hop: layer + 2, Relays: relays, Reason: OnionHopUnreachable}
-	case onionReplyRefused:
-		return &OnionHopError{Hop: layer + 1, Relays: relays, Reason: OnionRelayRefused}
-	case onionReplyOverLimit:
-		return &OnionHopError{Hop: layer + 1, Relays: relays, Reason: OnionRelayOverLimit}
-	case onionReplyTokenRefused:
-		return &OnionHopError{Hop: layer + 1, Relays: relays, Reason: OnionRelayTokenRefused}
-	}
-	return &OnionHopError{Hop: layer + 1, Relays: relays, Reason: OnionHopUnreachable}
 }

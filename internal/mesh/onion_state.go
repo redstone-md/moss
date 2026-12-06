@@ -140,7 +140,7 @@ func (s *onionState) relayConfig() OnionRelayConfig {
 // fast hop must also fit its route's own pass. The owner's budget comes
 // first, so a relay over it refuses a probe before spending its token. A
 // refusal comes with the reply code that answers the previous hop.
-func (s *onionState) admit(hop onionHop, size int) (refusal byte, ok bool) {
+func (s *onionState) admit(hop onionHop, size int) (refusal onionReply, ok bool) {
 	s.mu.Lock()
 	consented, owner := s.relay.Enabled, s.bucket
 	s.mu.Unlock()

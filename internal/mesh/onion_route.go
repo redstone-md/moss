@@ -55,50 +55,6 @@ var (
 	ErrOnionOptionInvalid = errors.New("onion option invalid")
 )
 
-// OnionFailure says why a hop of an onion route failed.
-type OnionFailure int
-
-const (
-	// OnionHopUnreachable: the hop could not be reached by the one before it.
-	OnionHopUnreachable OnionFailure = iota + 1
-	// OnionRelayRefused: the relay's owner has not consented to relaying.
-	OnionRelayRefused
-	// OnionRelayOverLimit: the relay is over its bandwidth limit.
-	OnionRelayOverLimit
-	// OnionRelayTokenRefused: a fast relay refused the route's token, one
-	// it was handed before or not its issuer's, or no longer knows its pass.
-	OnionRelayTokenRefused
-)
-
-func (f OnionFailure) String() string {
-	switch f {
-	case OnionHopUnreachable:
-		return "unreachable"
-	case OnionRelayRefused:
-		return "refuses to relay"
-	case OnionRelayOverLimit:
-		return "over its bandwidth limit"
-	case OnionRelayTokenRefused:
-		return "refused the token"
-	}
-	return "failed"
-}
-
-// OnionHopError names the hop that broke a route. Hop counts from 1 along
-// the route; relays are 1..Relays and the target is Relays+1.
-type OnionHopError struct {
-	Hop    int
-	Relays int
-	Reason OnionFailure
-}
-
-func (e *OnionHopError) Error() string {
-	if e.Hop > e.Relays {
-		return fmt.Sprintf("onion target %s", e.Reason)
-	}
-	return fmt.Sprintf("onion relay %d of %d %s", e.Hop, e.Relays, e.Reason)
-}
-
 // OnionRouteOptions chooses the relays of a route. Relays, when set, names
 // them in order; otherwise Hops consenting relays (DefaultOnionRelays when
 // zero) are picked from the directory, preferring a connected first relay.
