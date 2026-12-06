@@ -64,7 +64,7 @@ const (
 	// address.
 	TypeOnionAdvert EnvelopeType = "onion_advert"
 	// TypeOnionMailbox asks a consenting relay to hold a rendezvous mailbox:
-	// packets whose relay layer names the mailbox id (AdvertisedPeerID) go to
+	// packets whose relay layer names the mailbox id (Mailbox) go to
 	// the session that registered it, and nowhere else. Signature is the
 	// mailbox key's signature over the relay and the mailbox, so nobody can
 	// claim a mailbox they hold no key for.
@@ -73,7 +73,7 @@ const (
 	// Payload is one status byte.
 	TypeOnionMailboxAck EnvelopeType = "onion_mailbox_ack"
 	// TypeOnionMailboxPacket is a TypeOnion packet a relay passes down the
-	// session that registered the mailbox AdvertisedPeerID. The receiver
+	// session that registered the mailbox Mailbox. The receiver
 	// opens it only with that mailbox's key, never with its node's.
 	TypeOnionMailboxPacket EnvelopeType = "onion_mailbox_packet"
 
@@ -136,7 +136,10 @@ type Envelope struct {
 	AdvertisedSignature    []byte       `json:"advertised_signature,omitempty"`
 	// OnionAdvert is the payload of a TypeOnionAdvert.
 	OnionAdvert *OnionAdvert `json:"onion_advert,omitempty"`
-	Reachable   bool         `json:"reachable,omitempty"`
+	// Mailbox is the rendezvous mailbox id, hex, that a TypeOnionMailbox
+	// registers and a TypeOnionMailboxPacket is for.
+	Mailbox   string `json:"mailbox,omitempty"`
+	Reachable bool   `json:"reachable,omitempty"`
 	// Signature is the sender's Ed25519 signature over the envelope's
 	// meaning: TypePublish signs the publish sender payload (see
 	// publishSenderSignaturePayload), TypeRoomInvite signs the invite

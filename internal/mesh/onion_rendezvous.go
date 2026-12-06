@@ -210,10 +210,10 @@ func (n *Node) registerMailbox(rendezvous *onionRendezvous, timeout time.Duratio
 	answer := n.onion.awaitMailboxAck(request)
 	defer n.onion.forgetMailboxAck(request)
 	env := gossip.Envelope{
-		Type:             gossip.TypeOnionMailbox,
-		RequestID:        request,
-		AdvertisedPeerID: mailbox,
-		Signature:        ed25519.Sign(rendezvous.signer, onionMailboxSigned(relay, mailbox)),
+		Type:      gossip.TypeOnionMailbox,
+		RequestID: request,
+		Mailbox:   mailbox,
+		Signature: ed25519.Sign(rendezvous.signer, onionMailboxSigned(relay, mailbox)),
 	}
 	if !n.sendOrEnqueue(peer, env) {
 		return false
@@ -231,17 +231,17 @@ func (n *Node) registerMailbox(rendezvous *onionRendezvous, timeout time.Duratio
 // handleOnionMailbox holds a mailbox for the session that proved its key,
 // when the owner consented to relay.
 func (n *Node) handleOnionMailbox(peer *peerConn, env gossip.Envelope) {
-	if peer == nil || env.RequestID == "" || !isPeerID(env.AdvertisedPeerID) {
+	if peer == nil || env.RequestID == "" || !isPeerID(env.Mailbox) {
 		return
 	}
-	public, _ := hex.DecodeString(env.AdvertisedPeerID)
-	if !ed25519.Verify(public, onionMailboxSigned(n.localPeerID(), env.AdvertisedPeerID), env.Signature) {
+	public, _ := hex.DecodeString(env.Mailbox)
+	if !ed25519.Verify(public, onionMailboxSigned(n.localPeerID(), env.Mailbox), env.Signature) {
 		n.countInbound("__onion_mailbox_unproven__")
 		return
 	}
 	code := onionMailboxRefused
 	if n.onion.relayConfig().Enabled && n.onion.withinOwnerLimit(mailboxRegistrationSize(env)) {
-		n.onion.mailboxes.put(env.AdvertisedPeerID, &onionMailbox{owner: peer})
+		n.onion.mailboxes.put(env.Mailbox, &onionMailbox{owner: peer})
 		code = onionMailboxAccepted
 	}
 	n.sendOrEnqueue(peer, gossip.Envelope{Type: gossip.TypeOnionMailboxAck, RequestID: env.RequestID, Payload: []byte{code}})
@@ -250,7 +250,7 @@ func (n *Node) handleOnionMailbox(peer *peerConn, env gossip.Envelope) {
 // mailboxRegistrationSize is what a registration costs the relay's budget:
 // the fields it carries.
 func mailboxRegistrationSize(env gossip.Envelope) int {
-	return len(env.RequestID) + len(env.AdvertisedPeerID) + len(env.Signature)
+	return len(env.RequestID) + len(env.Mailbox) + len(env.Signature)
 }
 
 func (n *Node) handleOnionMailboxAck(env gossip.Envelope) {

@@ -69,7 +69,7 @@ func (n *Node) handleMailboxPacket(peer *peerConn, env gossip.Envelope) {
 	if !isOnionPacket(peer, env) {
 		return
 	}
-	rendezvous := n.onion.rendezvousAt(env.AdvertisedPeerID)
+	rendezvous := n.onion.rendezvousAt(env.Mailbox)
 	if rendezvous == nil || rendezvous.address.relay != peer.id {
 		return
 	}
@@ -136,7 +136,7 @@ func (n *Node) forwardToMailbox(prev *peerConn, env gossip.Envelope, mailbox str
 	n.tapOnion(prev.id, owner.id, env, peeled)
 	leg := newLegID()
 	n.onion.forwarded.put(leg, &onionForward{prev: prev.id, prevLeg: env.RequestID, next: owner.id, ret: peeled.Return})
-	delivery := gossip.Envelope{Type: gossip.TypeOnionMailboxPacket, RequestID: leg, AdvertisedPeerID: mailbox, Payload: peeled.Next}
+	delivery := gossip.Envelope{Type: gossip.TypeOnionMailboxPacket, RequestID: leg, Mailbox: mailbox, Payload: peeled.Next}
 	if !n.sendOrEnqueue(owner, delivery) {
 		n.replyOnion(prev, env.RequestID, peeled.Return, onionReplyUnreachable)
 	}

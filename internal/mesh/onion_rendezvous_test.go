@@ -297,10 +297,10 @@ func TestAMailboxCannotBeClaimedWithoutItsKey(t *testing.T) {
 		t.Fatal("outsider could not reach the callee's relay")
 	}
 	r.outsider.sendOrEnqueue(relay, gossip.Envelope{
-		Type:             gossip.TypeOnionMailbox,
-		RequestID:        newLegID(),
-		AdvertisedPeerID: parsed.mailbox,
-		Signature:        ed25519.Sign(thief.signer, onionMailboxSigned(parsed.relay, parsed.mailbox)),
+		Type:      gossip.TypeOnionMailbox,
+		RequestID: newLegID(),
+		Mailbox:   parsed.mailbox,
+		Signature: ed25519.Sign(thief.signer, onionMailboxSigned(parsed.relay, parsed.mailbox)),
 	})
 	time.Sleep(200 * time.Millisecond)
 
