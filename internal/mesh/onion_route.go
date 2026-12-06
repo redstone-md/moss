@@ -55,23 +55,6 @@ var (
 	ErrOnionOptionInvalid = errors.New("onion option invalid")
 )
 
-// OnionRouteOptions chooses the relays of a route. Relays, when set, names
-// them in order; otherwise Hops consenting relays (DefaultOnionRelays when
-// zero) are picked from the directory, preferring a connected first relay.
-// With DistinctOperators, named or picked, no two relays and the target
-// share an operator.
-//
-// Tokens, on a rendezvous route, holds one Privacy Pass token per relay in
-// route order: every relay must then be a fast relay, each spends its token
-// when the route opens and carries the route on a pass of its own, inside
-// its owner's limit for all onion traffic.
-type OnionRouteOptions struct {
-	Hops              int
-	Relays            []string
-	DistinctOperators bool
-	Tokens            [][]byte
-}
-
 // onionRoute is one open route: its relays in order and the onion keys of
 // every layer, the target's last. err is set once a hop reports a failure.
 // A route to a rendezvous names its target as a mailbox in the last relay's
@@ -98,8 +81,8 @@ func (n *Node) OpenOnionRoute(target string, opts OnionRouteOptions, timeout tim
 }
 
 func (n *Node) openOnionRoute(target string, opts OnionRouteOptions, timeout time.Duration) error {
-	if len(opts.Tokens) > 0 {
-		return fmt.Errorf("%w: tokens buy rendezvous routes only", ErrOnionNoRoute)
+	if err := opts.checkNodeRoute(); err != nil {
+		return err
 	}
 	route, err := n.buildOnionRoute(target, opts)
 	if err != nil {
@@ -253,22 +236,6 @@ func newOnionRoute(directory onionAdverts, target string, relays []string, targe
 	}
 	route.keys = append(route.keys, targetKey)
 	return route, nil
-}
-
-// relayCount is how many relays opts asks for: Hops, DefaultOnionRelays
-// when zero.
-func (o OnionRouteOptions) relayCount() (int, error) {
-	if o.Hops == 0 {
-		return DefaultOnionRelays, nil
-	}
-	return o.Hops, checkRelayCount(o.Hops)
-}
-
-func checkRelayCount(count int) error {
-	if count < MinOnionRelays || count > MaxOnionRelays {
-		return fmt.Errorf("%w: a route has %d to %d relays, not %d", ErrOnionNoRoute, MinOnionRelays, MaxOnionRelays, count)
-	}
-	return nil
 }
 
 func (n *Node) checkOnionRelays(target string, relays []string) error {

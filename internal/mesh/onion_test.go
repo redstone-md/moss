@@ -246,3 +246,18 @@ func TestDistinctOperatorsHoldOnEveryRouteToANode(t *testing.T) {
 		t.Fatalf("control: the same relays without DistinctOperators: %v", err)
 	}
 }
+
+// A route kind refuses an option it cannot use instead of ignoring it.
+func TestARouteRefusesOptionsItsKindCannotUse(t *testing.T) {
+	node := newOnionNet(t).start(onionNodeSpec{})
+	key := node.onion.key.Public()
+	address := rendezvousAddress{mailbox: onionID(node), relay: onionID(node), key: key}.String()
+
+	if err := node.OpenOnionRoute(onionID(node), OnionRouteOptions{Tokens: [][]byte{{1}, {2}}}, time.Second); !errors.Is(err, ErrOnionOptionInvalid) {
+		t.Fatalf("a route to a node id paid with tokens returned %v", err)
+	}
+	named := OnionRouteOptions{Relays: []string{onionID(node), onionID(node)}}
+	if err := node.OpenOnionRendezvousRoute(address, address, named, time.Second); !errors.Is(err, ErrOnionOptionInvalid) {
+		t.Fatalf("a rendezvous route through named relays returned %v", err)
+	}
+}

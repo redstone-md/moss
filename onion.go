@@ -19,6 +19,7 @@ type FastRelayConfig = mesh.FastRelayConfig
 // OnionRouteOptions chooses an onion route's relays: Hops of them (2 when
 // zero, at most 3) picked from consenting relays, or Relays named in order.
 // Tokens, one per relay, make a rendezvous route run through fast relays.
+// A route kind refuses an option it cannot use with ErrOnionOptionInvalid.
 type OnionRouteOptions = mesh.OnionRouteOptions
 
 // OnionHopError names the hop that broke a route and why. Hop counts from 1;

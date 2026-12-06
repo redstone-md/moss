@@ -19,6 +19,9 @@ func (n *Node) OpenOnionRendezvousRoute(local, remote string, opts OnionRouteOpt
 }
 
 func (n *Node) openOnionRendezvousRoute(local, remote string, opts OnionRouteOptions, timeout time.Duration) error {
+	if err := opts.checkRendezvousRoute(); err != nil {
+		return err
+	}
 	localAddress, err := parseRendezvousAddress(local)
 	if err != nil {
 		return err

@@ -655,7 +655,11 @@ no two relays and the target share an operator), `OpenOnionRendezvous`,
 `CloseOnionRoute`, `OnionRoute`, `OnionRouteRelays`, `SetOnionRelay`,
 `OnionRelay`, `Config.OnionRelay` and `Config.OnionFastAuthority`; failures are `*OnionHopError` (with
 `Hop`, `Relays` and `Reason`), `ErrOnionNoRoute`, `ErrOnionTimeout`,
-`ErrOnionNotOpen`, `ErrOnionPayloadTooLarge` and `ErrOnionAddressInvalid`. Older libraries lack these
+`ErrOnionNotOpen`, `ErrOnionPayloadTooLarge`, `ErrOnionAddressInvalid` and
+`ErrOnionOptionInvalid`. A route kind refuses an option it cannot use with
+`ErrOnionOptionInvalid` (`MOSS_ERR_CONFIG_INVALID` over FFI): a route to a
+node id takes no `Tokens`, nor a `Hops` that differs from the `Relays` it
+names, and a rendezvous route takes no `Relays`. Older libraries lack these
 symbols.
 
 ## Streams
