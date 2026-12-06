@@ -164,6 +164,22 @@ func (s *onionState) withinOwnerLimit(size int) bool {
 	return owner.Allow(size)
 }
 
+// withDialSlot runs work on a goroutine of its own holding one of the
+// relay's dial slots, and reports false without running it when none is
+// free.
+func (s *onionState) withDialSlot(work func()) bool {
+	select {
+	case s.dials <- struct{}{}:
+	default:
+		return false
+	}
+	go func() {
+		defer func() { <-s.dials }()
+		work()
+	}()
+	return true
+}
+
 func (s *onionState) setTap(tap func(onionTapEvent)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

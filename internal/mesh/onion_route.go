@@ -391,9 +391,7 @@ func (n *Node) sendOnionPacket(route *onionRoute, exit []byte, done chan error) 
 	}
 	leg := newLegID()
 	n.onion.sent.put(leg, &onionSent{circuit: circuit, route: route, done: done})
-	n.mu.RLock()
-	first := n.peers[route.relays[0]]
-	n.mu.RUnlock()
+	first := n.peerByID(route.relays[0])
 	if first == nil || !n.sendOrEnqueue(first, gossip.Envelope{Type: gossip.TypeOnion, RequestID: leg, Payload: packet}) {
 		failure := &OnionHopError{Hop: 1, Relays: len(route.relays), Reason: OnionHopUnreachable}
 		n.failOnionRoute(route, failure)

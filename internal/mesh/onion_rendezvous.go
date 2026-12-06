@@ -202,9 +202,7 @@ func (n *Node) rendezvousRelays(avoid *rendezvousAddress, distinct bool, fastIss
 // the answer.
 func (n *Node) registerMailbox(rendezvous *onionRendezvous, timeout time.Duration) bool {
 	relay, mailbox := rendezvous.address.relay, rendezvous.address.mailbox
-	n.mu.RLock()
-	peer := n.peers[relay]
-	n.mu.RUnlock()
+	peer := n.peerByID(relay)
 	if peer == nil {
 		return false
 	}
@@ -268,9 +266,7 @@ func (n *Node) mailboxOwner(mailbox string) *peerConn {
 	if !ok {
 		return nil
 	}
-	n.mu.RLock()
-	current := n.peers[entry.owner.id]
-	n.mu.RUnlock()
+	current := n.peerByID(entry.owner.id)
 	if current != entry.owner {
 		n.onion.mailboxes.take(mailbox, func(*onionMailbox) bool { return true })
 		return nil

@@ -39,7 +39,7 @@ func (n *Node) OnionRelay() OnionRelayConfig {
 // packet this node cannot peel is dropped without a reply or a penalty: the
 // previous hop only passed it on and cannot have checked it.
 func (n *Node) handleOnionPacket(peer *peerConn, env gossip.Envelope) {
-	if peer == nil || env.RequestID == "" || len(env.Payload) != onionWireSize {
+	if !isOnionPacket(peer, env) {
 		return
 	}
 	peeled, err := n.onion.key.Peel(env.Payload)
@@ -75,7 +75,7 @@ func (n *Node) handleOnionPacket(peer *peerConn, env gossip.Envelope) {
 // packet sealed for the node and sent to a mailbox cannot tell anyone which
 // node holds the mailbox.
 func (n *Node) handleMailboxPacket(peer *peerConn, env gossip.Envelope) {
-	if peer == nil || env.RequestID == "" || len(env.Payload) != onionWireSize {
+	if !isOnionPacket(peer, env) {
 		return
 	}
 	rendezvous := n.onion.rendezvousAt(env.AdvertisedPeerID)
@@ -89,6 +89,12 @@ func (n *Node) handleMailboxPacket(peer *peerConn, env gossip.Envelope) {
 	}
 	n.tapOnion(peer.id, "", env, peeled)
 	n.deliverOnionExit(peer, env.RequestID, rendezvous.address.mailbox, peeled)
+}
+
+// isOnionPacket reports whether env, from peer, has the shape of a packet on
+// one link of a route: a leg id and exactly one Sphinx packet.
+func isOnionPacket(peer *peerConn, env gossip.Envelope) bool {
+	return peer != nil && env.RequestID != "" && len(env.Payload) == onionWireSize
 }
 
 func (n *Node) tapOnion(prev, next string, env gossip.Envelope, peeled onion.Peeled) {
@@ -155,9 +161,7 @@ func (n *Node) forwardOnion(prev *peerConn, prevLeg, next string, peeled onion.P
 	leg := newLegID()
 	n.onion.forwarded.put(leg, &onionForward{prev: prev.id, prevLeg: prevLeg, next: next, ret: peeled.Return})
 	env := gossip.Envelope{Type: gossip.TypeOnion, RequestID: leg, Payload: peeled.Next}
-	n.mu.RLock()
-	target := n.peers[next]
-	n.mu.RUnlock()
+	target := n.peerByID(next)
 	if target != nil {
 		if !n.sendOrEnqueue(target, env) {
 			n.replyOnion(prev, prevLeg, peeled.Return, onionReplyUnreachable)
@@ -165,23 +169,16 @@ func (n *Node) forwardOnion(prev *peerConn, prevLeg, next string, peeled onion.P
 		n.preferOnionStreamLater(next)
 		return
 	}
-	select {
-	case n.onion.dials <- struct{}{}:
-	default:
+	dial := func() { n.dialAndForwardOnion(prev, prevLeg, next, env, peeled.Return) }
+	if !n.onion.withDialSlot(dial) {
 		n.replyOnion(prev, prevLeg, peeled.Return, onionReplyUnreachable)
-		return
 	}
-	go n.dialAndForwardOnion(prev, prevLeg, next, env, peeled.Return)
 }
 
 // dialAndForwardOnion reaches a next hop this relay holds no session with.
-// It holds one dial slot, released when it returns.
 func (n *Node) dialAndForwardOnion(prev *peerConn, prevLeg, next string, env gossip.Envelope, ret *onion.Return) {
-	defer func() { <-n.onion.dials }()
 	if n.tryDirectConnect(next, onionDialTimeout) {
-		n.mu.RLock()
-		target := n.peers[next]
-		n.mu.RUnlock()
+		target := n.peerByID(next)
 		if target != nil && n.sendOrEnqueue(target, env) {
 			return
 		}
@@ -194,9 +191,7 @@ func (n *Node) dialAndForwardOnion(prev *peerConn, prevLeg, next string, env gos
 // datagram carries safely across paths that drop IP fragments. It blocks for
 // at most one handshake and retries a peer at most once a minute.
 func (n *Node) preferOnionStream(peerID string) {
-	n.mu.RLock()
-	peer := n.peers[peerID]
-	n.mu.RUnlock()
+	peer := n.peerByID(peerID)
 	if peer != nil && !peer.relayed {
 		n.preferRelayStream(peer)
 	}
@@ -205,20 +200,11 @@ func (n *Node) preferOnionStream(peerID string) {
 // preferOnionStreamLater runs preferOnionStream off the read loop, using a
 // dial slot, when one is free.
 func (n *Node) preferOnionStreamLater(peerID string) {
-	n.mu.RLock()
-	peer := n.peers[peerID]
-	n.mu.RUnlock()
+	peer := n.peerByID(peerID)
 	if peer == nil || peer.relayed || peer.session == nil || isStreamNetwork(peer.session.RemoteAddr()) {
 		return
 	}
-	select {
-	case n.onion.dials <- struct{}{}:
-		go func() {
-			defer func() { <-n.onion.dials }()
-			n.preferRelayStream(peer)
-		}()
-	default:
-	}
+	n.onion.withDialSlot(func() { n.preferRelayStream(peer) })
 }
 
 func (n *Node) replyOnion(peer *peerConn, leg string, ret *onion.Return, code byte) {
@@ -234,9 +220,7 @@ func (n *Node) handleOnionReply(peer *peerConn, env gossip.Envelope) {
 	}
 	fromNext := func(f *onionForward) bool { return f.next == peer.id }
 	if forward, ok := n.onion.forwarded.take(env.RequestID, fromNext); ok {
-		n.mu.RLock()
-		prev := n.peers[forward.prev]
-		n.mu.RUnlock()
+		prev := n.peerByID(forward.prev)
 		if prev != nil {
 			n.sendOrEnqueue(prev, gossip.Envelope{Type: gossip.TypeOnionReply, RequestID: forward.prevLeg, Payload: forward.ret.Wrap(env.Payload)})
 		}
