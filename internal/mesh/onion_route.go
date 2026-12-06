@@ -157,7 +157,7 @@ func (n *Node) confirmOnionRoute(route *onionRoute, timeout time.Duration) error
 	if !n.tryDirectConnect(route.relays[0], timeout) {
 		return &OnionHopError{Hop: 1, Relays: len(route.relays), Reason: OnionHopUnreachable}
 	}
-	n.preferOnionStream(route.relays[0])
+	n.preferOnionStream(route.relays[0], time.Until(deadline))
 	done := make(chan error, 1)
 	if err := n.sendOnionPacket(route, n.onionExit(route, onionKindProbe, nil), done); err != nil {
 		return err
@@ -263,8 +263,8 @@ func (n *Node) buildOnionRoute(target string, opts OnionRouteOptions) (*onionRou
 }
 
 func (n *Node) checkOnionRelays(target string, relays []string) error {
-	if len(relays) < MinOnionRelays || len(relays) > MaxOnionRelays {
-		return fmt.Errorf("%w: a route has %d to %d relays, not %d", ErrOnionNoRoute, MinOnionRelays, MaxOnionRelays, len(relays))
+	if err := checkRelayCount(len(relays)); err != nil {
+		return err
 	}
 	seen := map[string]bool{n.localPeerID(): true, target: true}
 	for _, relay := range relays {
@@ -272,6 +272,13 @@ func (n *Node) checkOnionRelays(target string, relays []string) error {
 			return fmt.Errorf("%w: relay %s repeats an end or another relay", ErrOnionNoRoute, shortPeerID(relay))
 		}
 		seen[relay] = true
+	}
+	return nil
+}
+
+func checkRelayCount(count int) error {
+	if count < MinOnionRelays || count > MaxOnionRelays {
+		return fmt.Errorf("%w: a route has %d to %d relays, not %d", ErrOnionNoRoute, MinOnionRelays, MaxOnionRelays, count)
 	}
 	return nil
 }
@@ -284,6 +291,9 @@ func (n *Node) pickOnionRelays(target string, opts OnionRouteOptions, directory 
 	hops := opts.Hops
 	if hops == 0 {
 		hops = DefaultOnionRelays
+	}
+	if err := checkRelayCount(hops); err != nil {
+		return nil, err
 	}
 	var connected, others []string
 	for id, advert := range directory {

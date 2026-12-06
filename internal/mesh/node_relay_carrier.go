@@ -8,7 +8,8 @@ const relayDatagramPayloadBytes = 512
 
 // Large relay sends prefer the existing stream transport on either endpoint,
 // including ordinary hosts. Discovery and UDP-only fallback remain unchanged.
-func (n *Node) preferRelayStream(peer *peerConn) *peerConn {
+// The upgrade dial waits at most timeout.
+func (n *Node) preferRelayStream(peer *peerConn, timeout time.Duration) *peerConn {
 	if peer == nil || peer.session == nil || isStreamNetwork(peer.session.RemoteAddr()) {
 		return peer
 	}
@@ -24,7 +25,7 @@ func (n *Node) preferRelayStream(peer *peerConn) *peerConn {
 		return peer
 	}
 	peer.streamUpgradeAt = time.Now()
-	ctx, cancel := withTimeout(ctx, n.config.HandshakeTimeout())
+	ctx, cancel := withTimeout(ctx, timeout)
 	defer cancel()
 	_ = n.connectPeerTCPWithHint(ctx, addr, peer.id)
 	n.mu.RLock()

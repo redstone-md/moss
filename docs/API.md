@@ -421,7 +421,8 @@ reason.
 Relays are nodes whose owner opted in (`onion_relay.enabled`, off by
 default, or `Moss_SetOnionRelay`). Every node floods an onion advert: its
 public onion key, that consent and its declared operator
-(`onion_relay.operator`, empty for a node that is its own operator), signed
+(`onion_relay.operator`, at most 64 bytes, empty for a node that is its own
+operator; a longer one fails the node's creation), signed
 by its identity key and stamped with when it was issued, without any
 address. A sender builds routes from
 the adverts it has learned, and a newer advert replaces an older one. Sending
