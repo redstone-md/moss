@@ -90,10 +90,10 @@ func TestFFIRendezvousRouteIsOpenedByAddressAndKeptByMailbox(t *testing.T) {
 		t.Fatalf("a runtime consent change dropped the operator: %+v", first.OnionRelay())
 	}
 
-	if _, code := openOnionRendezvous(relay, mesh.OnionRendezvousOptions{Avoid: "not an address"}, time.Second); code != mesh.MOSS_ERR_CONFIG_INVALID {
+	if _, code := openOnionRendezvous(relay, "not an address", 0, nil, time.Second); code != mesh.MOSS_ERR_CONFIG_INVALID {
 		t.Fatalf("a malformed avoid address returned %d", code)
 	}
-	if _, code := openOnionRendezvous(relay, mesh.OnionRendezvousOptions{}, time.Second); code != mesh.MOSS_ERR_ONION_NO_ROUTE {
+	if _, code := openOnionRendezvous(relay, "", 0, nil, time.Second); code != mesh.MOSS_ERR_ONION_NO_ROUTE {
 		t.Fatalf("a rendezvous with no other relay known returned %d", code)
 	}
 	key, err := onion.DeriveKey([]byte("someone else's rendezvous"))
@@ -101,7 +101,7 @@ func TestFFIRendezvousRouteIsOpenedByAddressAndKeptByMailbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	address := strings.Repeat("ab", 32) + "." + strings.Repeat("cd", 32) + "." + hex.EncodeToString(key.Public())
-	if code := openOnionRendezvousRoute(relay, address, address, mesh.OnionRouteOptions{}, time.Second); code != mesh.MOSS_ERR_ONION_NO_ROUTE {
+	if code := openOnionRendezvousRoute(relay, address, address, 0, 0, nil, time.Second); code != mesh.MOSS_ERR_ONION_NO_ROUTE {
 		t.Fatalf("a route from a rendezvous this node does not hold returned %d", code)
 	}
 }
@@ -115,6 +115,45 @@ func TestFFITokensAreReadAsCommaSeparatedHex(t *testing.T) {
 	for _, bad := range []string{"", "0a,,0b", "zz"} {
 		if _, ok := decodeTokens(bad); ok {
 			t.Fatalf("decodeTokens accepted %q", bad)
+		}
+	}
+}
+
+// Malformed host input is refused as such, with the reason in
+// Moss_LastError: a NULL address alone would not tell a host why.
+func TestFFIOnionCallsRefuseMalformedInputWithAReason(t *testing.T) {
+	handle := startFFIOnionNode(t, "{"+ffiOnionBase+"}")
+	key, err := onion.DeriveKey([]byte("a rendezvous"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := strings.Repeat("ab", 32) + "." + strings.Repeat("cd", 32) + "." + hex.EncodeToString(key.Public())
+	badIssuer, badTokens := "not hex", "zz"
+	calls := []struct {
+		reason string
+		call   func() int32
+	}{
+		{"distinct", func() int32 {
+			_, code := openOnionRendezvous(handle, "", 2, nil, time.Second)
+			return code
+		}},
+		{"fast issuer", func() int32 {
+			_, code := openOnionRendezvous(handle, "", 0, &badIssuer, time.Second)
+			return code
+		}},
+		{"distinct", func() int32 {
+			return openOnionRendezvousRoute(handle, address, address, 0, -1, nil, time.Second)
+		}},
+		{"tokens", func() int32 {
+			return openOnionRendezvousRoute(handle, address, address, 0, 0, &badTokens, time.Second)
+		}},
+	}
+	for i, c := range calls {
+		if code := c.call(); code != mesh.MOSS_ERR_CONFIG_INVALID {
+			t.Fatalf("call %d with bad %s returned %d", i, c.reason, code)
+		}
+		if lastError := registry[handle].LastError(); !strings.Contains(lastError, c.reason) {
+			t.Fatalf("call %d with bad %s left Moss_LastError %q", i, c.reason, lastError)
 		}
 	}
 }

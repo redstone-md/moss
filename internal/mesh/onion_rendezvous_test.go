@@ -148,7 +148,7 @@ func assertCannotLocate(t *testing.T, r rendezvousNet, learner, hidden *Node, ad
 		}
 	}
 	for _, advert := range r.outsider.onion.directory.snapshot() {
-		if bytes.Equal(advert.key, parsed.key) {
+		if bytes.Equal(advert.Key, parsed.key) {
 			t.Fatalf("the rendezvous key is advertised by node %s", advert.peerID[:8])
 		}
 	}
@@ -258,6 +258,26 @@ func TestARelayWithoutConsentHoldsNoMailbox(t *testing.T) {
 	}
 }
 
+// Mailbox registrations draw on the relay owner's budget like the packets
+// they bring: a relay over its limit takes no more.
+func TestARelayOverItsLimitHoldsNoMoreMailboxes(t *testing.T) {
+	o := newOnionNet(t)
+	relay := o.start(onionNodeSpec{relay: true, limitKiB: 1})
+	end := o.start(onionNodeSpec{maxPeers: 1, links: []*Node{relay}})
+	waitForPeerCount(t, end, 1)
+
+	for range 64 {
+		rendezvous, err := newOnionRendezvous(onionID(relay))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !end.registerMailbox(rendezvous, 3*time.Second) {
+			return
+		}
+	}
+	t.Fatal("a relay with 1 KiB/s took 64 mailboxes at once")
+}
+
 // Only the holder of a mailbox key can register it, so whoever learned an
 // address cannot divert the packets sent to it.
 func TestAMailboxCannotBeClaimedWithoutItsKey(t *testing.T) {
@@ -277,10 +297,10 @@ func TestAMailboxCannotBeClaimedWithoutItsKey(t *testing.T) {
 		t.Fatal("outsider could not reach the callee's relay")
 	}
 	r.outsider.sendOrEnqueue(relay, gossip.Envelope{
-		Type:             gossip.TypeOnionMailbox,
-		RequestID:        newLegID(),
-		AdvertisedPeerID: parsed.mailbox,
-		Signature:        ed25519.Sign(thief.signer, onionMailboxSigned(parsed.relay, parsed.mailbox)),
+		Type:      gossip.TypeOnionMailbox,
+		RequestID: newLegID(),
+		Mailbox:   parsed.mailbox,
+		Signature: ed25519.Sign(thief.signer, onionMailboxSigned(parsed.relay, parsed.mailbox)),
 	})
 	time.Sleep(200 * time.Millisecond)
 
@@ -306,7 +326,7 @@ func TestAMailboxNeverOpensWithTheNodeKey(t *testing.T) {
 		route := &onionRoute{
 			target:  parsed.mailbox,
 			relays:  []string{onionID(r.middle), parsed.relay},
-			keys:    [][]byte{directory[onionID(r.middle)].key, directory[parsed.relay].key, key},
+			keys:    [][]byte{directory[onionID(r.middle)].Key, directory[parsed.relay].Key, key},
 			mailbox: true,
 		}
 		exit := append([]byte{onionKindProbe}, r.outsider.identity.PublicKeyBytes()...)

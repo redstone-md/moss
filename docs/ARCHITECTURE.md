@@ -66,8 +66,10 @@ internal/gossip/           pubsub envelopes, cache, and scoring
 internal/inspect/          debug plane: event bus, WebSocket server, ring recorder
 internal/mesh/             Node orchestration across transport, NAT, relay, gossip
 internal/nat/              NAT profiling, mapping, relay primitives
+internal/onion/            Sphinx onion packets: seal, peel, replies, replay memory
 internal/observe/          client-side telemetry verification (wasm-safe, pure)
 internal/overlay/          Kademlia-style discovery layer (routing table, records)
+internal/privacypass/      Privacy Pass tokens (RFC 9578 type 2): verify, spend once
 internal/stat/             privacy-preserving telemetry aggregation (HLL, DP, hash chain)
 internal/telemetry/         opt-in Axiom event sink (inert without a token)
 internal/transport/        encrypted TCP/UDP sessions and handshakes
@@ -129,6 +131,7 @@ dht.go                        BitTorrent mainline DHT peer source
 reachability.go               probe orchestration for external reachability
 supernode_signing.go          signed supernode announcements
 relay_signing.go              relay envelope signatures
+onion_*.go                    onion routes, relays, directory of adverts, rendezvous, fast relays
 ```
 
 ### `internal/transport`
@@ -191,6 +194,22 @@ It should not import transport, NAT, bootstrap, or FFI code.
 
 `onion` seals and peels the fixed-size Sphinx packets of onion routes through `github.com/lightningnetwork/lightning-onion`, and carries replies back along a route. It knows nothing of peers or sockets: layer payloads are opaque bytes, and `mesh/onion_*.go` decides what they mean, picks relays from the directory and moves packets between sessions.
 
+Onion routes and relays live in `mesh/onion_*.go`. Two choices there are
+not obvious from the code alone:
+
+- A sender, and a relay for its next hop, moves an onion peer's session from
+  a datagram carrier to a stream carrier (`preferOnionStream`). An onion
+  envelope is about 3 KB, larger than one datagram carries safely: on paths
+  that drop IP fragments a datagram session would lose every packet of the
+  route while the session itself looks healthy.
+- A node keeps waiting at the relay of its last rendezvous while that relay
+  still qualifies, like a Tor guard, so a peer that opens many rendezvous
+  with it cannot redraw the relay that sees its address.
+
+### `internal/privacypass`
+
+`privacypass` verifies Privacy Pass tokens (RFC 9578, token type 2, blind RSA) against one pinned issuer and remembers the nonces spent under it, in memory or in a file, so a token is redeemed once. It knows nothing of onion routes or peers: `mesh/onion_fast.go` decides which hop pays with a token and what a redeemed token buys.
+
 ### `internal/overlay`
 
 `overlay` implements the Kademlia-style discovery layer: the routing table (XOR-distance buckets), the record store (channel/peer rendezvous), and closest-contact queries. It is a lookup layer, not a packet-routing layer — data always flows A → core → B in two hops, so the overlay only answers "who holds/can reach what". Only publicly reachable nodes hold buckets and answer queries; NAT'd nodes are full clients but never hops. See `mesh/node_overlay.go` for the orchestration side.
@@ -239,6 +258,7 @@ cmd/moss-ffi
       -> internal/nat
       -> internal/onion
       -> internal/overlay
+      -> internal/privacypass
       -> internal/stat
       -> internal/telemetry
       -> internal/transport
@@ -263,6 +283,7 @@ Rules:
 - `cmd/moss-ffi` should translate C ABI calls into `mesh.Node` methods and avoid owning protocol behavior.
 
 - `internal/onion` must not know about `Node`, sessions or peer ids; it only seals, peels and wraps replies.
+- `internal/privacypass` must not know about `Node`, onion routes or peers; it only verifies and spends tokens.
 - `internal/overlay` must stay a pure discovery structure; `mesh` orchestrates lookups and never lets it dial or own sockets.
 - `internal/tun` must not import `internal/mesh`; the binding injects the send function and packet callback instead.
 - `internal/stat` and `internal/observe` must not know about sockets or `Node`; the former is fed by `mesh`, the latter is pure/wasm-safe.

@@ -167,7 +167,14 @@ seeing both ends. They are not a mixnet:
 - **Size.** Payloads are capped at 1786 bytes over 2 relays and 1721 over 3;
   every packet is 2114 bytes on the wire whatever it carries.
 - **Fairness.** A relay's bandwidth limit is shared by all senders; one busy
-  sender can use it up for the rest.
+  sender can use it up for the rest. At a fast relay a pass only caps its
+  route inside that limit and reserves nothing, so unpaid routes can use up
+  what paid ones would need.
+- **Replies.** The limit counts forwarded packets and mailbox
+  registrations, not the replies a relay passes back. Each reply answers one
+  packet the relay admitted and charged, and is 292 bytes against the
+  packet's 2114; dropping one over the limit would turn a named hop failure
+  into a timeout at the sender.
 - **Fast relays.** A relay is fast only with a certificate of the
   authority the client pins, so the claim is the authority's, not the
   relay's. Revocation is expiry: a certificate stays good until the time it
@@ -177,6 +184,12 @@ seeing both ends. They are not a mixnet:
   that want one set across their relays must share it. A pass is named by
   a random id in every packet, which ties the packets of one route together
   at that relay, as the route's timing already does.
+- **Fast relay capacity.** A fast relay holds at most 1024 passes at once
+  and forgets one idle for 2 minutes; while all are taken it refuses new
+  tokened routes as over its limit, without spending their tokens. Its spent
+  set holds about 4 million nonces (1<<22, 128 MiB of file at most) and then
+  refuses every token, spent or not, until the issuer key changes; issuers
+  rotate keys well before that.
 
 ### TUN fragmentation edge cases
 

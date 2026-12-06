@@ -49,13 +49,13 @@ func parseFastCertificate(encoded string) ([]byte, error) {
 // vouching that the relay redeems the issuer the advert names; zero when
 // there is no authority or no valid certificate.
 func fastCertifiedUntil(authority ed25519.PublicKey, advert onionAdvert) time.Time {
-	if authority == nil || len(advert.fastIssuer) == 0 || len(advert.fastCert) != fastCertSize {
+	if authority == nil || len(advert.FastIssuer) == 0 || len(advert.FastCert) != fastCertSize {
 		return time.Time{}
 	}
 	relay := decodePeerID(advert.peerID)
-	until := advert.fastCert[:8]
-	signed := append(append(append([]byte(fastCertLabel), relay[:]...), advert.fastIssuer...), until...)
-	if !ed25519.Verify(authority, signed, advert.fastCert[8:]) {
+	until := advert.FastCert[:8]
+	signed := append(append(append([]byte(fastCertLabel), relay[:]...), advert.FastIssuer...), until...)
+	if !ed25519.Verify(authority, signed, advert.FastCert[8:]) {
 		return time.Time{}
 	}
 	return time.Unix(int64(binary.BigEndian.Uint64(until)), 0)

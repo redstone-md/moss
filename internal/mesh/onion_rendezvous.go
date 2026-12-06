@@ -6,9 +6,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"math/rand/v2"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/redstone-md/moss/internal/gossip"
@@ -24,9 +24,6 @@ import (
 // mailbox, its relay and its key. The peer seals packets through its own
 // relay to that relay, whose layer names the mailbox; the relay passes them
 // down the registering session and never dials anyone for a mailbox.
-
-// onionMailboxHop opens a relay layer that names a mailbox instead of a node.
-const onionMailboxHop byte = 1
 
 // onionMailboxLimit bounds the mailboxes one relay holds for everyone.
 const onionMailboxLimit = 1024
@@ -132,7 +129,7 @@ func onionMailboxSigned(relay, mailbox string) []byte {
 // peer who opens many rendezvous with this node cannot redraw it at will.
 func (n *Node) OpenOnionRendezvous(opts OnionRendezvousOptions, timeout time.Duration) (string, error) {
 	address, err := n.openOnionRendezvous(opts, timeout)
-	return address, n.noteOnionError(err)
+	return address, n.NoteError(err)
 }
 
 func (n *Node) openOnionRendezvous(opts OnionRendezvousOptions, timeout time.Duration) (string, error) {
@@ -161,7 +158,7 @@ func (n *Node) openOnionRendezvous(opts OnionRendezvousOptions, timeout time.Dur
 			return "", err
 		}
 		if n.registerMailbox(rendezvous, time.Until(deadline)) {
-			n.onion.keepRendezvous(rendezvous)
+			n.onion.rendezvous.keep(rendezvous)
 			return rendezvous.address.String(), nil
 		}
 	}
@@ -173,37 +170,26 @@ func (n *Node) openOnionRendezvous(opts OnionRendezvousOptions, timeout time.Dur
 // newer mailboxes need the room.
 func (n *Node) CloseOnionRendezvous(address string) {
 	if parsed, err := parseRendezvousAddress(address); err == nil {
-		n.onion.dropRendezvous(parsed.mailbox)
+		n.onion.rendezvous.drop(parsed.mailbox)
 	}
 }
 
 // rendezvousRelays lists consenting relays to wait at, best first: the
-// sticky guard, then connected relays, then the rest, each group shuffled.
-// With fastIssuer, relays that advertise they redeem its tokens come first,
+// sticky guard, then the rest as consentingRelays orders them. With
+// fastIssuer, relays that advertise they redeem its tokens come first,
 // shuffled among themselves; a relay's fast claim changes nothing else.
 func (n *Node) rendezvousRelays(avoid *rendezvousAddress, distinct bool, fastIssuer []byte) []string {
 	directory := n.onion.directory.snapshot()
 	avoidOperator := ""
 	if avoid != nil && distinct {
-		avoidOperator = operatorIn(directory, avoid.relay)
+		avoidOperator = directory.operatorOf(avoid.relay)
 	}
-	guard := n.onion.currentGuard()
-	var first, connected, others []string
-	for id, advert := range directory {
-		switch {
-		case !advert.relay || id == n.localPeerID():
-		case avoid != nil && (id == avoid.relay || (distinct && advert.operatorOf() == avoidOperator)):
-		case id == guard:
-			first = append(first, id)
-		case n.directPeerConnected(id):
-			connected = append(connected, id)
-		default:
-			others = append(others, id)
-		}
+	ordered := n.consentingRelays(directory, func(id string, advert onionAdvert) bool {
+		return avoid != nil && (id == avoid.relay || (distinct && advert.operatorOf() == avoidOperator))
+	})
+	if guard := n.onion.rendezvous.currentGuard(); slices.Contains(ordered, guard) {
+		ordered = slices.Concat([]string{guard}, slices.DeleteFunc(ordered, func(id string) bool { return id == guard }))
 	}
-	shuffleIDs(connected)
-	shuffleIDs(others)
-	ordered := slices.Concat(first, connected, others)
 	if fastIssuer == nil {
 		return ordered
 	}
@@ -213,36 +199,22 @@ func (n *Node) rendezvousRelays(avoid *rendezvousAddress, distinct bool, fastIss
 	return slices.Concat(fast, slices.DeleteFunc(ordered, isFast))
 }
 
-func shuffleIDs(ids []string) {
-	rand.Shuffle(len(ids), func(i, j int) { ids[i], ids[j] = ids[j], ids[i] })
-}
-
-// operatorIn names who runs id by its advert, or id itself when unknown.
-func operatorIn(directory map[string]onionAdvert, id string) string {
-	if advert, ok := directory[id]; ok {
-		return advert.operatorOf()
-	}
-	return onionAdvert{peerID: id}.operatorOf()
-}
-
 // registerMailbox asks rendezvous's relay to hold its mailbox and waits for
 // the answer.
 func (n *Node) registerMailbox(rendezvous *onionRendezvous, timeout time.Duration) bool {
 	relay, mailbox := rendezvous.address.relay, rendezvous.address.mailbox
-	n.mu.RLock()
-	peer := n.peers[relay]
-	n.mu.RUnlock()
+	peer := n.peerByID(relay)
 	if peer == nil {
 		return false
 	}
 	request := newLegID()
-	answer := n.onion.awaitMailboxAck(request)
-	defer n.onion.forgetMailboxAck(request)
+	answer := n.onion.rendezvous.awaitAck(request)
+	defer n.onion.rendezvous.forgetAck(request)
 	env := gossip.Envelope{
-		Type:             gossip.TypeOnionMailbox,
-		RequestID:        request,
-		AdvertisedPeerID: mailbox,
-		Signature:        ed25519.Sign(rendezvous.signer, onionMailboxSigned(relay, mailbox)),
+		Type:      gossip.TypeOnionMailbox,
+		RequestID: request,
+		Mailbox:   mailbox,
+		Signature: ed25519.Sign(rendezvous.signer, onionMailboxSigned(relay, mailbox)),
 	}
 	if !n.sendOrEnqueue(peer, env) {
 		return false
@@ -260,25 +232,31 @@ func (n *Node) registerMailbox(rendezvous *onionRendezvous, timeout time.Duratio
 // handleOnionMailbox holds a mailbox for the session that proved its key,
 // when the owner consented to relay.
 func (n *Node) handleOnionMailbox(peer *peerConn, env gossip.Envelope) {
-	if peer == nil || env.RequestID == "" || !isPeerID(env.AdvertisedPeerID) {
+	if peer == nil || env.RequestID == "" || !isPeerID(env.Mailbox) {
 		return
 	}
-	public, _ := hex.DecodeString(env.AdvertisedPeerID)
-	if !ed25519.Verify(public, onionMailboxSigned(n.localPeerID(), env.AdvertisedPeerID), env.Signature) {
+	public, _ := hex.DecodeString(env.Mailbox)
+	if !ed25519.Verify(public, onionMailboxSigned(n.localPeerID(), env.Mailbox), env.Signature) {
 		n.countInbound("__onion_mailbox_unproven__")
 		return
 	}
 	code := onionMailboxRefused
-	if n.onion.relayConfig().Enabled {
-		n.onion.mailboxes.put(env.AdvertisedPeerID, &onionMailbox{owner: peer})
+	if n.onion.relayConfig().Enabled && n.onion.withinOwnerLimit(mailboxRegistrationSize(env)) {
+		n.onion.mailboxes.put(env.Mailbox, &onionMailbox{owner: peer})
 		code = onionMailboxAccepted
 	}
 	n.sendOrEnqueue(peer, gossip.Envelope{Type: gossip.TypeOnionMailboxAck, RequestID: env.RequestID, Payload: []byte{code}})
 }
 
+// mailboxRegistrationSize is what a registration costs the relay's budget:
+// the fields it carries.
+func mailboxRegistrationSize(env gossip.Envelope) int {
+	return len(env.RequestID) + len(env.Mailbox) + len(env.Signature)
+}
+
 func (n *Node) handleOnionMailboxAck(env gossip.Envelope) {
 	if len(env.Payload) == 1 {
-		n.onion.answerMailbox(env.RequestID, env.Payload[0])
+		n.onion.rendezvous.answer(env.RequestID, env.Payload[0])
 	}
 }
 
@@ -289,12 +267,76 @@ func (n *Node) mailboxOwner(mailbox string) *peerConn {
 	if !ok {
 		return nil
 	}
-	n.mu.RLock()
-	current := n.peers[entry.owner.id]
-	n.mu.RUnlock()
+	current := n.peerByID(entry.owner.id)
 	if current != entry.owner {
 		n.onion.mailboxes.take(mailbox, func(*onionMailbox) bool { return true })
 		return nil
 	}
 	return current
+}
+
+// rendezvousEnds is what this node holds as an end of rendezvous: its
+// mailboxes by id, the guard relay the last one waited at, and the answers
+// its registrations wait for. It has its own lock.
+type rendezvousEnds struct {
+	mu    sync.Mutex
+	held  map[string]*onionRendezvous
+	guard string
+	acks  map[string]chan byte
+}
+
+func newRendezvousEnds() *rendezvousEnds {
+	return &rendezvousEnds{held: make(map[string]*onionRendezvous), acks: make(map[string]chan byte)}
+}
+
+// keep holds rendezvous and makes its relay the guard.
+func (e *rendezvousEnds) keep(rendezvous *onionRendezvous) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.held[rendezvous.address.mailbox] = rendezvous
+	e.guard = rendezvous.address.relay
+}
+
+func (e *rendezvousEnds) drop(mailbox string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.held, mailbox)
+}
+
+func (e *rendezvousEnds) at(mailbox string) *onionRendezvous {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.held[mailbox]
+}
+
+func (e *rendezvousEnds) currentGuard() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.guard
+}
+
+func (e *rendezvousEnds) awaitAck(request string) chan byte {
+	answer := make(chan byte, 1)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.acks[request] = answer
+	return answer
+}
+
+func (e *rendezvousEnds) forgetAck(request string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.acks, request)
+}
+
+func (e *rendezvousEnds) answer(request string, code byte) {
+	e.mu.Lock()
+	answer := e.acks[request]
+	e.mu.Unlock()
+	if answer != nil {
+		select {
+		case answer <- code:
+		default:
+		}
+	}
 }

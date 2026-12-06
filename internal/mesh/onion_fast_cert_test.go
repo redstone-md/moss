@@ -14,6 +14,7 @@ import (
 	"time"
 
 	mcrypto "github.com/redstone-md/moss/internal/crypto"
+	"github.com/redstone-md/moss/internal/gossip"
 )
 
 // newFastAuthority is the key an issuer certifies its fast relays with.
@@ -145,7 +146,7 @@ func TestACertificateTheIssuersToolingWroteVerifies(t *testing.T) {
 		t.Fatal(err)
 	}
 	keyID, _ := hex.DecodeString(fixture.IssuerKeyID)
-	advert := onionAdvert{peerID: fixture.Relay, relay: true, fastIssuer: keyID, fastCert: cert}
+	advert := onionAdvert{OnionAdvert: gossip.OnionAdvert{Relay: true, FastIssuer: keyID, FastCert: cert}, peerID: fixture.Relay}
 	if until := fastCertifiedUntil(authority, advert); until.Unix() != fixture.Expires {
 		t.Fatalf("certified until %v, want %d", until, fixture.Expires)
 	}

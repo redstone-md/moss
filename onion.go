@@ -19,6 +19,7 @@ type FastRelayConfig = mesh.FastRelayConfig
 // OnionRouteOptions chooses an onion route's relays: Hops of them (2 when
 // zero, at most 3) picked from consenting relays, or Relays named in order.
 // Tokens, one per relay, make a rendezvous route run through fast relays.
+// A route kind refuses an option it cannot use with ErrOnionOptionInvalid.
 type OnionRouteOptions = mesh.OnionRouteOptions
 
 // OnionHopError names the hop that broke a route and why. Hop counts from 1;
@@ -47,6 +48,9 @@ var (
 	ErrOnionNotOpen         = mesh.ErrOnionNotOpen
 	ErrOnionTimeout         = mesh.ErrOnionTimeout
 	ErrOnionPayloadTooLarge = mesh.ErrOnionPayloadTooLarge
+	// ErrOnionOptionInvalid means an option is malformed or does not apply
+	// to the route or rendezvous being opened.
+	ErrOnionOptionInvalid = mesh.ErrOnionOptionInvalid
 )
 
 // MaxOnionPayload is the largest SendOnion payload over relays relays.
@@ -80,11 +84,6 @@ func (n *Node) SendOnion(peerID string, payload []byte) error {
 // CloseOnionRoute forgets the route to peerID.
 func (n *Node) CloseOnionRoute(peerID string) {
 	n.inner.CloseOnionRoute(peerID)
-}
-
-// OnionRoute returns the relays of the open route to peerID, in order.
-func (n *Node) OnionRoute(peerID string) ([]string, bool) {
-	return n.inner.OnionRoute(peerID)
 }
 
 // SetOnionRelay changes the relay consent and budget at runtime. It refuses

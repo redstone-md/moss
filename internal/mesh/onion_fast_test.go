@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/redstone-md/moss/internal/nat"
 	"github.com/redstone-md/moss/internal/privacypass"
 )
 
@@ -89,9 +90,7 @@ func (f *fastIssuer) tokens(t *testing.T, count int) [][]byte {
 	return tokens
 }
 
-// fastNet is a caller and a callee each behind a fast relay of its own. The
-// relays share a small budget, so only a tokened route carries a call's
-// full video.
+// fastNet is a caller and a callee each behind a fast relay of its own.
 type fastNet struct {
 	caller, callee           *Node
 	callerRelay, calleeRelay *Node
@@ -99,14 +98,19 @@ type fastNet struct {
 	calleeAddress            string
 }
 
-const sharedBudgetKiB = 16
+// fastBudget is what each relay of a fastNet forwards: its owner's limit
+// for all onion traffic and one pass's budget inside it, both in KiB/s.
+type fastBudget struct{ ownerKiB, passKiB int }
 
-func newFastNet(t *testing.T, issuer *fastIssuer) fastNet {
+// roomyBudget lets a tokened route carry a call's full video.
+var roomyBudget = fastBudget{ownerKiB: 4096, passKiB: defaultFastPassKBPS}
+
+func newFastNet(t *testing.T, issuer *fastIssuer, budget fastBudget) fastNet {
 	o := newOnionNet(t)
 	var f fastNet
 	relay := func(links ...*Node) *Node {
 		spec := issuer.relaySpec(t, issuer.certified, links...)
-		spec.limitKiB = sharedBudgetKiB
+		spec.limitKiB, spec.fast.PassKBPS = budget.ownerKiB, budget.passKiB
 		return o.start(spec)
 	}
 	f.callerRelay = relay()
@@ -139,7 +143,7 @@ func assertTokenRefusedAt(t *testing.T, err error, hop int) {
 
 func TestAFastRelayTakesATokenOnceAndRefusesItsReplay(t *testing.T) {
 	issuer := newFastIssuer(t)
-	f := newFastNet(t, issuer)
+	f := newFastNet(t, issuer, roomyBudget)
 	toCallee := sinkPackets(f.callee)
 	tokens := issuer.tokens(t, 2)
 
@@ -158,7 +162,7 @@ func TestAFastRelayTakesATokenOnceAndRefusesItsReplay(t *testing.T) {
 
 func TestATokenOfAnotherIssuerOpensNoFastRoute(t *testing.T) {
 	pinned := newFastIssuer(t)
-	f := newFastNet(t, pinned)
+	f := newFastNet(t, pinned, roomyBudget)
 	if err := f.callerRoute(newFastIssuer(t).tokens(t, 2)); !errors.Is(err, ErrOnionNoRoute) {
 		t.Fatalf("another issuer's tokens were sent to relays that do not redeem them: %v", err)
 	}
@@ -168,24 +172,39 @@ func TestATokenOfAnotherIssuerOpensNoFastRoute(t *testing.T) {
 	assertTokenRefusedAt(t, f.callerRoute(forger.tokens(t, 2)), 1)
 }
 
-func TestATokenedRouteCarriesFullVideoThatTheSharedBudgetRefuses(t *testing.T) {
+func TestATokenedRouteCarriesFullVideoWithinItsOwnersLimit(t *testing.T) {
 	issuer := newFastIssuer(t)
-	f := newFastNet(t, issuer)
+	f := newFastNet(t, issuer, roomyBudget)
 	toCallee := sinkPackets(f.callee)
 	if err := f.callerRoute(issuer.tokens(t, 2)); err != nil {
 		t.Fatalf("tokened route: %v", err)
 	}
-	sent := sendAtFullVideoRate(t, f, 1500*time.Millisecond)
-	if sent == 0 {
-		t.Fatal("the tokened route stopped carrying packets")
+	sent, err := sendAtFullVideoRate(t, f, 1500*time.Millisecond)
+	if err != nil {
+		t.Fatalf("the tokened route stopped carrying packets: %v", err)
 	}
 	toCallee.waitFor(t, sent)
+}
 
-	if err := f.callerRoute(nil); err != nil {
-		t.Fatalf("untokened route: %v", err)
-	}
-	if sendAtFullVideoRate(t, f, 1500*time.Millisecond) != 0 {
-		t.Fatal("the shared budget carried full video for a route that paid nothing")
+// The owner's limit caps everything a relay forwards, fast passes included,
+// and a pass keeps its own budget inside it.
+func TestAFastRelayHoldsATokenedRouteToBothBudgets(t *testing.T) {
+	for name, budget := range map[string]fastBudget{
+		"owner": {ownerKiB: 16, passKiB: defaultFastPassKBPS},
+		"pass":  {ownerKiB: 4096, passKiB: 16},
+	} {
+		t.Run(name, func(t *testing.T) {
+			issuer := newFastIssuer(t)
+			f := newFastNet(t, issuer, budget)
+			if err := f.callerRoute(issuer.tokens(t, 2)); err != nil {
+				t.Fatalf("tokened route: %v", err)
+			}
+			_, err := sendAtFullVideoRate(t, f, 1500*time.Millisecond)
+			var hopErr *OnionHopError
+			if !errors.As(err, &hopErr) || hopErr.Reason != OnionRelayOverLimit {
+				t.Fatalf("full video over a %s budget of 16 KiB/s returned %v", name, err)
+			}
+		})
 	}
 }
 
@@ -194,24 +213,21 @@ func TestATokenedRouteCarriesFullVideoThatTheSharedBudgetRefuses(t *testing.T) {
 const fullVideoPacketsPerSecond = 900_000 / onionWireSize
 
 // sendAtFullVideoRate paces packets over the caller's route for span and
-// answers how many it sent, or 0 when a relay broke the route meanwhile.
-func sendAtFullVideoRate(t *testing.T, f fastNet, span time.Duration) int {
+// answers how many it sent, or the failure a relay broke the route with.
+func sendAtFullVideoRate(t *testing.T, f fastNet, span time.Duration) (int, error) {
 	t.Helper()
 	tick := time.NewTicker(time.Second / fullVideoPacketsPerSecond)
 	defer tick.Stop()
-	payload := make([]byte, 1200)
+	route, payload := mailboxOf(t, f.calleeAddress), make([]byte, 1200)
 	sent := 0
 	for end := time.Now().Add(span); time.Now().Before(end); <-tick.C {
-		if err := f.caller.SendOnion(mailboxOf(t, f.calleeAddress), payload); err != nil {
-			return 0
+		if err := f.caller.SendOnion(route, payload); err != nil {
+			return sent, err
 		}
 		sent++
 	}
 	time.Sleep(300 * time.Millisecond)
-	if _, open := f.caller.OnionRoute(mailboxOf(t, f.calleeAddress)); !open {
-		return 0
-	}
-	return sent
+	return sent, f.caller.SendOnion(route, payload[:1])
 }
 
 func (f *fastIssuer) keyID() []byte {
@@ -283,6 +299,30 @@ func TestATokenlessRendezvousIgnoresFastAdverts(t *testing.T) {
 	first := firstRelays(end, nil, 64)
 	if first[onionID(plain)] == 0 || first[onionID(fast)] == 0 {
 		t.Fatalf("a call without tokens does not draw evenly among relays: %v", first)
+	}
+}
+
+// A relay whose pass table is full refuses the route before it spends the
+// token, so the sender can pay the same token there once a pass frees up.
+func TestAFullPassTableLeavesTheTokenUnspent(t *testing.T) {
+	issuer := newFastIssuer(t)
+	relay, err := newFastRelay(issuer.config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range fastPassLimit {
+		var held [passSize]byte
+		binary.BigEndian.PutUint32(held[:], uint32(i))
+		relay.passes[held] = &fastPass{bucket: nat.NewTokenBucket(relay.rate, relay.rate), used: time.Now()}
+	}
+	probe := onionHop{fast: true, pass: [passSize]byte{0xff}, token: issuer.token(t)}
+
+	if refusal, ok := relay.admit(probe, onionWireSize); ok || refusal != onionReplyOverLimit {
+		t.Fatalf("a full relay answered %d, %v; want over its limit", refusal, ok)
+	}
+	delete(relay.passes, [passSize]byte{})
+	if _, ok := relay.admit(probe, onionWireSize); !ok {
+		t.Fatal("the token a full relay refused was spent anyway")
 	}
 }
 

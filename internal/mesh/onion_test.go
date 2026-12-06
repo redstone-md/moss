@@ -41,8 +41,8 @@ func TestOnionPacketReachesTargetOverTwoRelays(t *testing.T) {
 	if string(sink.got[0]) != "over two relays" || sink.senders[0] != onionID(sender) {
 		t.Fatalf("target got %q from %s", sink.got[0], sink.senders[0])
 	}
-	relays, _ := sender.OnionRoute(onionID(target))
-	if len(relays) != 2 || relays[0] != onionID(hops[0]) || relays[1] != onionID(hops[1]) {
+	relays, _ := sender.OnionRouteRelays(onionID(target))
+	if len(relays) != 2 || relays[0].ID != onionID(hops[0]) || relays[1].ID != onionID(hops[1]) {
 		t.Fatalf("route runs through %v", relays)
 	}
 	assertNoSession(t, sender, target)
@@ -211,7 +211,7 @@ func TestOnionRelayThatWithdrawsConsentIsNoLongerPicked(t *testing.T) {
 
 	hops[1].SetOnionRelay(OnionRelayConfig{})
 	deadline := time.Now().Add(10 * time.Second)
-	for sender.onion.directory.snapshot()[onionID(hops[1])].relay && time.Now().Before(deadline) {
+	for sender.onion.directory.snapshot()[onionID(hops[1])].Relay && time.Now().Before(deadline) {
 		time.Sleep(25 * time.Millisecond)
 	}
 	sender.handleOnionAdvert(nil, consenting)
@@ -219,5 +219,45 @@ func TestOnionRelayThatWithdrawsConsentIsNoLongerPicked(t *testing.T) {
 	err := sender.OpenOnionRoute(onionID(target), OnionRouteOptions{Hops: 2}, time.Second)
 	if !errors.Is(err, ErrOnionNoRoute) {
 		t.Fatalf("a route needing the withdrawn relay returned %v", err)
+	}
+}
+
+// With DistinctOperators no two hops of a route, the target included, share
+// an operator, whether the sender names the relays or Moss picks them.
+func TestDistinctOperatorsHoldOnEveryRouteToANode(t *testing.T) {
+	o := newOnionNet(t)
+	first := o.start(onionNodeSpec{relay: true, operator: "shared"})
+	second := o.start(onionNodeSpec{relay: true, operator: "other", links: []*Node{first}})
+	target := o.start(onionNodeSpec{operator: "shared", links: []*Node{second}})
+	sender := o.start(onionNodeSpec{maxPeers: 1, links: []*Node{first}})
+	waitForOnionKeys(t, sender, first, second, target)
+	named := []string{onionID(first), onionID(second)}
+
+	for name, opts := range map[string]OnionRouteOptions{
+		"picked":         {Hops: 2, DistinctOperators: true},
+		"named":          {Relays: named, DistinctOperators: true},
+		"named reversed": {Relays: []string{onionID(second), onionID(first)}, DistinctOperators: true},
+	} {
+		if err := sender.OpenOnionRoute(onionID(target), opts, 5*time.Second); !errors.Is(err, ErrOnionNoRoute) {
+			t.Fatalf("%s relays sharing the target's operator returned %v", name, err)
+		}
+	}
+	if err := sender.OpenOnionRoute(onionID(target), OnionRouteOptions{Relays: named}, 10*time.Second); err != nil {
+		t.Fatalf("control: the same relays without DistinctOperators: %v", err)
+	}
+}
+
+// A route kind refuses an option it cannot use instead of ignoring it.
+func TestARouteRefusesOptionsItsKindCannotUse(t *testing.T) {
+	node := newOnionNet(t).start(onionNodeSpec{})
+	key := node.onion.key.Public()
+	address := rendezvousAddress{mailbox: onionID(node), relay: onionID(node), key: key}.String()
+
+	if err := node.OpenOnionRoute(onionID(node), OnionRouteOptions{Tokens: [][]byte{{1}, {2}}}, time.Second); !errors.Is(err, ErrOnionOptionInvalid) {
+		t.Fatalf("a route to a node id paid with tokens returned %v", err)
+	}
+	named := OnionRouteOptions{Relays: []string{onionID(node), onionID(node)}}
+	if err := node.OpenOnionRendezvousRoute(address, address, named, time.Second); !errors.Is(err, ErrOnionOptionInvalid) {
+		t.Fatalf("a rendezvous route through named relays returned %v", err)
 	}
 }

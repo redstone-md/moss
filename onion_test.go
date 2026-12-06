@@ -1,6 +1,8 @@
 package moss_test
 
 import (
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"net/http"
@@ -66,4 +68,21 @@ func TestGoOnionRouteDeliversOverTwoRelays(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the payload never reached the target")
 	}
+}
+
+// A Go host pins the fast relay authority in its config; a key that is no
+// Ed25519 public key is refused instead of trusting no fast relay silently.
+func TestGoConfigPinsTheFastRelayAuthority(t *testing.T) {
+	off := false
+	config := func(authority string) moss.Config {
+		return moss.Config{NetworkID: "onion-go-" + t.Name(), DHTEnabled: &off, LANDiscoveryEnabled: &off, OnionFastAuthority: authority}
+	}
+	if _, err := moss.NewNode("onion-go", nil, config("not a key")); err == nil {
+		t.Fatal("a malformed fast relay authority was accepted")
+	}
+	node, err := moss.NewNode("onion-go", nil, config(base64.StdEncoding.EncodeToString(make([]byte, ed25519.PublicKeySize))))
+	if err != nil {
+		t.Fatalf("a well-formed fast relay authority was refused: %v", err)
+	}
+	_ = node.Stop()
 }

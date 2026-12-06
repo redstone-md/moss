@@ -1,8 +1,11 @@
 package mesh
 
 import (
+	"crypto/ed25519"
 	"encoding/binary"
 	"encoding/hex"
+	"fmt"
+	"math/rand/v2"
 	"slices"
 	"strconv"
 	"sync"
@@ -19,99 +22,88 @@ const onionDirectoryLimit = 4096
 // onionAdvertSnapshotCap bounds the adverts handed to a new peer at once.
 const onionAdvertSnapshotCap = 24
 
-// onionAdvert is a peer's signed statement of its onion role: the key senders
-// seal its layer for, whether its owner consents to relay, which token
-// issuer it redeems as a fast relay and the certificate saying so, who
-// operates it, and when it said so. It travels as its own
+// onionAdvert is a peer's signed statement of its onion role, the
+// gossip.OnionAdvert it floods: the key senders seal its layer for, whether
+// its owner consents to relay, which token issuer it redeems as a fast relay
+// and the certificate saying so, and who operates it. It travels as its own
 // gossip.TypeOnionAdvert envelope, apart from peer announcements, and
 // carries no address.
 type onionAdvert struct {
-	peerID string
-	key    []byte
-	relay  bool
-	// fastIssuer is the key id of the token issuer a fast relay redeems,
-	// nil for any other relay, and fastCert the authority's certificate of
-	// it. A client trusts the claim only for tokens of that same key, and
-	// only until fastUntil, which it reads from the certificate under the
-	// authority it pins; nodes pass both on untouched.
-	fastIssuer []byte
-	fastCert   []byte
-	fastUntil  time.Time
-	operator   string
-	issued     uint64
-	signature  []byte
+	gossip.OnionAdvert
+	peerID    string
+	issued    uint64
+	signature []byte
+	// fastUntil is how long the authority this node pins vouches for the
+	// advert's fast claim, zero when it does not. A client trusts the claim
+	// only for tokens of the issuer the advert names; nodes pass the
+	// certificate on untouched.
+	fastUntil time.Time
 }
 
 // onionOperatorLimit bounds the operator name an advert may carry.
 const onionOperatorLimit = 64
 
-func onionAdvertPayload(peerID string, key []byte, relay bool, fastIssuer, fastCert []byte, operator string, issued uint64) []byte {
+// signedPayload is what the advertised peer signs: every field of its role
+// under the v5 label, then the issue time.
+func (a onionAdvert) signedPayload() []byte {
 	payload := make([]byte, 0, 128)
-	payload = append(payload, "moss-onion-advert/v4\x00"...)
-	payload = append(payload, peerID...)
+	payload = append(payload, "moss-onion-advert/v5\x00"...)
+	payload = append(payload, a.peerID...)
 	payload = append(payload, 0)
-	payload = append(payload, key...)
+	payload = append(payload, a.Key...)
 	payload = append(payload, 0)
-	payload = strconv.AppendBool(payload, relay)
+	payload = strconv.AppendBool(payload, a.Relay)
 	payload = append(payload, 0)
-	payload = hex.AppendEncode(payload, fastIssuer)
+	payload = hex.AppendEncode(payload, a.FastIssuer)
 	payload = append(payload, 0)
-	payload = hex.AppendEncode(payload, fastCert)
+	payload = hex.AppendEncode(payload, a.FastCert)
 	payload = append(payload, 0)
-	payload = append(payload, operator...)
+	payload = append(payload, a.Operator...)
 	payload = append(payload, 0)
-	return binary.BigEndian.AppendUint64(payload, issued)
+	return binary.BigEndian.AppendUint64(payload, a.issued)
 }
 
 // operatorOf names who runs the advertised node: its declared operator, or
 // the node itself when it declares none.
 func (a onionAdvert) operatorOf() string {
-	if a.operator == "" {
+	if a.Operator == "" {
 		return "node:" + a.peerID
 	}
-	return a.operator
+	return a.Operator
 }
 
 func (a onionAdvert) envelope() gossip.Envelope {
+	role := a.OnionAdvert
 	return gossip.Envelope{
-		Type:                      gossip.TypeOnionAdvert,
-		AdvertisedPeerID:          a.peerID,
-		AdvertisedOnionKey:        a.key,
-		AdvertisedOnionRelay:      a.relay,
-		AdvertisedOnionFastIssuer: a.fastIssuer,
-		AdvertisedOnionFastCert:   a.fastCert,
-		AdvertisedOnionOperator:   a.operator,
-		Sequence:                  a.issued,
-		Signature:                 a.signature,
+		Type:             gossip.TypeOnionAdvert,
+		AdvertisedPeerID: a.peerID,
+		OnionAdvert:      &role,
+		Sequence:         a.issued,
+		Signature:        a.signature,
 	}
 }
 
 // onionAdvertFromEnvelope returns the advert env carries when its signature
-// by the advertised peer checks out. The peer id must be in the lowercase
-// hex every node writes: another spelling of the same key would otherwise
-// sit in the directory as a relay of its own that no route can reach.
-func onionAdvertFromEnvelope(env gossip.Envelope) (onionAdvert, bool) {
-	if !onion.ValidPublic(env.AdvertisedOnionKey) || len(env.AdvertisedOnionOperator) > onionOperatorLimit || len(env.AdvertisedOnionFastCert) > fastCertSize {
+// by the advertised peer checks out, with how long authority vouches for
+// its fast claim. The peer id must be in the lowercase hex every node
+// writes: another spelling of the same key would otherwise sit in the
+// directory as a relay of its own that no route can reach.
+func onionAdvertFromEnvelope(env gossip.Envelope, authority ed25519.PublicKey) (onionAdvert, bool) {
+	role := env.OnionAdvert
+	if role == nil || !onion.ValidPublic(role.Key) || len(role.Operator) > onionOperatorLimit || len(role.FastCert) > fastCertSize {
 		return onionAdvert{}, false
 	}
 	publicKey, err := hex.DecodeString(env.AdvertisedPeerID)
 	if err != nil || hex.EncodeToString(publicKey) != env.AdvertisedPeerID {
 		return onionAdvert{}, false
 	}
-	payload := onionAdvertPayload(env.AdvertisedPeerID, env.AdvertisedOnionKey, env.AdvertisedOnionRelay, env.AdvertisedOnionFastIssuer, env.AdvertisedOnionFastCert, env.AdvertisedOnionOperator, env.Sequence)
-	if !mcrypto.Verify(publicKey, payload, env.Signature) {
+	advert := onionAdvert{OnionAdvert: *role, peerID: env.AdvertisedPeerID, issued: env.Sequence, signature: env.Signature}
+	if !mcrypto.Verify(publicKey, advert.signedPayload(), advert.signature) {
 		return onionAdvert{}, false
 	}
-	return onionAdvert{
-		peerID:     env.AdvertisedPeerID,
-		key:        append([]byte(nil), env.AdvertisedOnionKey...),
-		relay:      env.AdvertisedOnionRelay,
-		fastIssuer: fastIssuerOf(env),
-		fastCert:   append([]byte(nil), env.AdvertisedOnionFastCert...),
-		operator:   env.AdvertisedOnionOperator,
-		issued:     env.Sequence,
-		signature:  append([]byte(nil), env.Signature...),
-	}, true
+	advert.FastIssuer = fastIssuerOf(role)
+	advert.fastUntil = fastCertifiedUntil(authority, advert)
+	return advert, true
 }
 
 // onionDirectory holds the freshest advert per peer. order runs from the
@@ -148,10 +140,15 @@ func (d *onionDirectory) learn(advert onionAdvert) bool {
 	return true
 }
 
-func (d *onionDirectory) snapshot() map[string]onionAdvert {
+// onionAdverts is a snapshot of the directory: the adverts it held, by peer
+// id. Routes are built from one snapshot, so every choice sees the same
+// adverts.
+type onionAdverts map[string]onionAdvert
+
+func (d *onionDirectory) snapshot() onionAdverts {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	entries := make(map[string]onionAdvert, len(d.adverts))
+	entries := make(onionAdverts, len(d.adverts))
 	for id, advert := range d.adverts {
 		entries[id] = advert
 	}
@@ -174,28 +171,25 @@ func (d *onionDirectory) newest(limit int) []onionAdvert {
 // operator, issued now. A relay is fast only while its owner consents.
 func (n *Node) signOnionAdvert(relay OnionRelayConfig) onionAdvert {
 	advert := onionAdvert{
-		peerID:     n.localPeerID(),
-		key:        n.onion.key.Public(),
-		relay:      relay.Enabled,
-		fastIssuer: n.onion.fastIssuer(relay),
-		operator:   relay.Operator,
-		issued:     uint64(time.Now().UnixNano()),
+		OnionAdvert: gossip.OnionAdvert{
+			Key:        n.onion.key.Public(),
+			Relay:      relay.Enabled,
+			FastIssuer: n.onion.fastIssuer(relay),
+			Operator:   relay.Operator,
+		},
+		peerID: n.localPeerID(),
+		issued: uint64(time.Now().UnixNano()),
 	}
-	if advert.fastIssuer != nil {
-		advert.fastCert = n.onion.fast.cert
+	if advert.FastIssuer != nil {
+		advert.FastCert = n.onion.fast.cert
 	}
-	advert.signature = n.identity.Sign(onionAdvertPayload(advert.peerID, advert.key, advert.relay, advert.fastIssuer, advert.fastCert, advert.operator, advert.issued))
+	advert.signature = n.identity.Sign(advert.signedPayload())
 	return advert
 }
 
-// handleOnionAdvert learns a peer's advert, with how long the authority
-// this node pins vouches for its fast claim, and passes it on when it is
-// news.
+// handleOnionAdvert learns a peer's advert and passes it on when it is news.
 func (n *Node) handleOnionAdvert(peer *peerConn, env gossip.Envelope) {
-	advert, ok := onionAdvertFromEnvelope(env)
-	if ok {
-		advert.fastUntil = fastCertifiedUntil(n.onion.fastAuthority, advert)
-	}
+	advert, ok := onionAdvertFromEnvelope(env, n.onion.fastAuthority)
 	if !ok || advert.peerID == n.localPeerID() || !n.onion.directory.learn(advert) {
 		return
 	}
@@ -231,4 +225,87 @@ func (n *Node) announceOnionAdvert() {
 	advert := n.signOnionAdvert(n.onion.relayConfig())
 	n.onion.setLocalAdvert(advert)
 	n.broadcastToAll(advert.envelope(), "")
+}
+
+// relays lists, shuffled, the consenting relays skip does not name.
+func (a onionAdverts) relays(skip func(id string, advert onionAdvert) bool) []string {
+	var ids []string
+	for id, advert := range a {
+		if advert.Relay && !skip(id, advert) {
+			ids = append(ids, id)
+		}
+	}
+	shuffleIDs(ids)
+	return ids
+}
+
+func shuffleIDs(ids []string) {
+	rand.Shuffle(len(ids), func(i, j int) { ids[i], ids[j] = ids[j], ids[i] })
+}
+
+// operatorOf names who runs id by its advert, or id itself when unknown.
+func (a onionAdverts) operatorOf(id string) string {
+	if advert, ok := a[id]; ok {
+		return advert.operatorOf()
+	}
+	return onionAdvert{peerID: id}.operatorOf()
+}
+
+// checkDistinct refuses a route on which two of ids share an operator.
+func (a onionAdverts) checkDistinct(ids []string) error {
+	seen := make(map[string]string, len(ids))
+	for _, id := range ids {
+		operator := a.operatorOf(id)
+		if other, taken := seen[operator]; taken {
+			return fmt.Errorf("%w: %s and %s share an operator", ErrOnionNoRoute, shortPeerID(other), shortPeerID(id))
+		}
+		seen[operator] = id
+	}
+	return nil
+}
+
+// consentingRelays lists the consenting relays in directory other than
+// this node and those skip names, in random order but relays this node
+// holds a session with first: such a relay learns nothing new from this
+// node's address.
+func (n *Node) consentingRelays(directory onionAdverts, skip func(id string, advert onionAdvert) bool) []string {
+	local := n.localPeerID()
+	var connected, others []string
+	for _, id := range directory.relays(func(id string, advert onionAdvert) bool { return id == local || skip(id, advert) }) {
+		if n.directPeerConnected(id) {
+			connected = append(connected, id)
+		} else {
+			others = append(others, id)
+		}
+	}
+	return slices.Concat(connected, others)
+}
+
+// pickMiddleRelays draws count consenting relays that are neither this node
+// nor one of taken, with distinct set of no operator already on the route or
+// drawn before, and with fastIssuer set only fast relays for its tokens.
+func (n *Node) pickMiddleRelays(directory onionAdverts, count int, taken []string, distinct bool, fastIssuer []byte) ([]string, error) {
+	if count == 0 {
+		return nil, nil
+	}
+	operators := map[string]bool{}
+	for _, id := range taken {
+		operators[directory.operatorOf(id)] = true
+	}
+	local := n.localPeerID()
+	candidates := directory.relays(func(id string, advert onionAdvert) bool {
+		return id == local || slices.Contains(taken, id) || (fastIssuer != nil && !advert.fastFor(fastIssuer))
+	})
+	var picked []string
+	for _, id := range candidates {
+		operator := directory.operatorOf(id)
+		if distinct && operators[operator] {
+			continue
+		}
+		operators[operator] = true
+		if picked = append(picked, id); len(picked) == count {
+			return picked, nil
+		}
+	}
+	return nil, fmt.Errorf("%w: %d more consenting relays needed, %d qualify", ErrOnionNoRoute, count, len(picked))
 }

@@ -40,14 +40,10 @@ type onionState struct {
 	forwarded *legTable[*onionForward]
 	tap       func(onionTapEvent)
 
-	// rendezvous are the mailboxes this node holds, by mailbox id; guard is
-	// the relay the last one waited at.
-	rendezvous map[string]*onionRendezvous
-	guard      string
+	// rendezvous are the mailboxes this node holds as an end of calls.
+	rendezvous *rendezvousEnds
 	// mailboxes are the ones this node holds as a relay for others.
 	mailboxes *legTable[*onionMailbox]
-	// acks wait for relays' answers to this node's mailbox registrations.
-	acks map[string]chan byte
 }
 
 // onionSent is the sender's memory of one packet: how to open its reply.
@@ -100,9 +96,8 @@ func newOnionState(seed []byte, relay OnionRelayConfig, fastAuthority string) (*
 		routes:        make(map[string]*onionRoute),
 		sent:          newLegTable[*onionSent](onionLegWindow),
 		forwarded:     newLegTable[*onionForward](onionLegWindow),
-		rendezvous:    make(map[string]*onionRendezvous),
+		rendezvous:    newRendezvousEnds(),
 		mailboxes:     newLegTable[*onionMailbox](onionMailboxLimit),
-		acks:          make(map[string]chan byte),
 	}
 	state.setRelay(relay)
 	return state, nil
@@ -138,15 +133,49 @@ func (s *onionState) relayConfig() OnionRelayConfig {
 	return s.relay
 }
 
-// admitForward reports whether the owner's consent and budget allow
-// forwarding size more bytes right now.
-func (s *onionState) admitForward(size int) (consented, withinLimit bool) {
+// admit decides whether this relay passes size more bytes on for hop: its
+// owner must consent, the owner's budget caps all onion forwarding, and a
+// fast hop must also fit its route's own pass. The owner's budget comes
+// first, so a relay over it refuses a probe before spending its token. A
+// refusal comes with the reply code that answers the previous hop.
+func (s *onionState) admit(hop onionHop, size int) (refusal onionReply, ok bool) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if !s.relay.Enabled {
-		return false, false
+	consented, owner := s.relay.Enabled, s.bucket
+	s.mu.Unlock()
+	switch {
+	case !consented:
+		return onionReplyRefused, false
+	case !owner.Allow(size):
+		return onionReplyOverLimit, false
+	case hop.fast:
+		return s.fast.admit(hop, size)
 	}
-	return true, s.bucket.Allow(size)
+	return 0, true
+}
+
+// withinOwnerLimit takes size bytes from the owner's budget for onion
+// traffic and reports whether it had them.
+func (s *onionState) withinOwnerLimit(size int) bool {
+	s.mu.Lock()
+	owner := s.bucket
+	s.mu.Unlock()
+	return owner.Allow(size)
+}
+
+// withDialSlot runs work on a goroutine of its own holding one of the
+// relay's dial slots, and reports false without running it when none is
+// free.
+func (s *onionState) withDialSlot(work func()) bool {
+	select {
+	case s.dials <- struct{}{}:
+	default:
+		return false
+	}
+	go func() {
+		defer func() { <-s.dials }()
+		work()
+	}()
+	return true
 }
 
 func (s *onionState) setTap(tap func(onionTapEvent)) {
@@ -159,58 +188,6 @@ func (s *onionState) currentTap() func(onionTapEvent) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.tap
-}
-
-// keepRendezvous holds rendezvous and makes its relay the guard.
-func (s *onionState) keepRendezvous(rendezvous *onionRendezvous) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.rendezvous[rendezvous.address.mailbox] = rendezvous
-	s.guard = rendezvous.address.relay
-}
-
-func (s *onionState) dropRendezvous(mailbox string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.rendezvous, mailbox)
-}
-
-func (s *onionState) rendezvousAt(mailbox string) *onionRendezvous {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.rendezvous[mailbox]
-}
-
-func (s *onionState) currentGuard() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.guard
-}
-
-func (s *onionState) awaitMailboxAck(request string) chan byte {
-	answer := make(chan byte, 1)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.acks[request] = answer
-	return answer
-}
-
-func (s *onionState) forgetMailboxAck(request string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.acks, request)
-}
-
-func (s *onionState) answerMailbox(request string, code byte) {
-	s.mu.Lock()
-	answer := s.acks[request]
-	s.mu.Unlock()
-	if answer != nil {
-		select {
-		case answer <- code:
-		default:
-		}
-	}
 }
 
 // newLegID names one link of one packet. Every hop draws its own, so the ids

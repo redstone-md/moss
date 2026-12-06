@@ -38,24 +38,44 @@ resolved them must keep resolving them.
   `SetOnionRelay` returns an error for a longer one), routes can require
   distinct operators, and `Moss_OnionRouteRelays` reports a route's relays
   with their operators.
-
-
-## [0.8.32] - 2026-09-16
+- **Onion options are checked.** A route refuses an option its kind cannot
+  use, and the FFI refuses a `distinct_operators` other than 0 or 1 or a
+  malformed issuer or token, with `ErrOnionOptionInvalid`
+  (`MOSS_ERR_CONFIG_INVALID`) and the reason in `Moss_LastError`. Go hosts
+  pin the fast relay authority with `Config.OnionFastAuthority`.
 
 ### Changed
+- **Mailbox envelopes name their mailbox in its own field.** Mailbox
+  registrations and the packets a relay passes down to a mailbox carry its id
+  in `mailbox` instead of `advertised_peer_id`. Relays and clients of the
+  two layouts do not reach each other's mailboxes, so they move together.
 - **Fast relays.** A consenting relay can pin a Privacy Pass issuer
   (`onion_relay.fast`, RFC 9578 token type 2) and name that issuer's key id
   in its signed advert.
   `Moss_OpenOnionRendezvousRouteWithTokens` pays each relay of a rendezvous
   route one token in the route's probe; the relay spends it once, refuses a
-  replay (`refused the token`) and carries the route on a budget of its own
-  (`pass_kbps`) apart from its shared one, and is used only by relays that
+  replay (`refused the token`) and carries the route on a pass budget of its own
+  (`pass_kbps`) inside the owner's `max_bandwidth_kbps`, which caps all onion
+  forwarding; a relay with no room for a pass refuses before spending the
+  token. It is used only by relays that
   advertise the tokens' issuer. `Moss_OpenOnionFastRendezvous` waits at
   such a relay, drawn at random; without tokens fast adverts are ignored.
   A relay counts as fast only with a certificate from the fast relay
   authority the client pins (`onion_relay.fast.certificate`,
   `onion_fast_authority`), so no relay can make itself one.
   The onion advert label is now v4.
+- **Onion adverts travel as one nested object.** The five
+  `advertised_onion_*` envelope fields are now `onion_advert` with `key`,
+  `relay`, `fast_issuer`, `fast_cert` and `operator`, and the signed advert
+  label is v5. Nodes of the earlier layout ignore v5 adverts and the other
+  way round, so relays and clients move together. Operator tags stay
+  self-declared: one party running several untagged relays still counts as
+  several operators.
+
+
+## [0.8.32] - 2026-09-16
+
+### Changed
 - **Masq (the peer-to-peer uTLS Chrome masquerade) is now on by default —
   opt-out, not opt-in.** `mesh.DefaultConfig()` returns
   `MasqConfig{Enabled: true, CoverSNI: "en.wikipedia.org"}`, so every direct

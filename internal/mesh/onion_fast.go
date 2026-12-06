@@ -12,21 +12,7 @@ import (
 
 	"github.com/redstone-md/moss/internal/gossip"
 	"github.com/redstone-md/moss/internal/nat"
-	"github.com/redstone-md/moss/internal/onion"
 	"github.com/redstone-md/moss/internal/privacypass"
-)
-
-// A fast relay's layer names the next hop and the route's pass there:
-// onionFastHop || kind || next id || pass, and in the route's probe the
-// token the pass is bought with after it. kind is fastHopNode or
-// fastHopMailbox. Every relay gets a pass of its own, drawn at random, so
-// passes on two links of a route have nothing in common.
-const (
-	onionFastHop   byte = 2
-	fastHopNode    byte = 0
-	fastHopMailbox byte = 1
-	passSize            = 16
-	fastHopSize         = 2 + 32 + passSize
 )
 
 // defaultFastPassKBPS is the budget of one tokened route at a fast relay:
@@ -41,38 +27,6 @@ const (
 	fastPassLimit = 1024
 	fastPassIdle  = 2 * time.Minute
 )
-
-// onionHop is what one relay's layer asks of it.
-type onionHop struct {
-	next    [32]byte
-	mailbox bool
-	fast    bool
-	pass    [passSize]byte
-	token   []byte
-}
-
-// parseOnionHop reads a relay layer: a next node id (32 bytes), a mailbox
-// (onionMailboxHop || id), or a fast hop.
-func parseOnionHop(payload []byte) (onionHop, bool) {
-	var hop onionHop
-	switch {
-	case len(payload) == 32:
-		copy(hop.next[:], payload)
-	case len(payload) == 33 && payload[0] == onionMailboxHop:
-		copy(hop.next[:], payload[1:])
-		hop.mailbox = true
-	case len(payload) >= fastHopSize && payload[0] == onionFastHop && payload[1] <= fastHopMailbox:
-		hop.fast, hop.mailbox = true, payload[1] == fastHopMailbox
-		copy(hop.next[:], payload[2:34])
-		copy(hop.pass[:], payload[34:fastHopSize])
-		if len(payload) > fastHopSize {
-			hop.token = payload[fastHopSize:]
-		}
-	default:
-		return hop, false
-	}
-	return hop, true
-}
 
 // fastRoute is what a sender keeps of a route through fast relays: the
 // tokens its probe spends and the pass each relay then knows it by.
@@ -96,7 +50,7 @@ func newFastRoute(tokens [][]byte) (*fastRoute, error) {
 
 // fastRouteThrough prepares a route over relays that spends tokens, one per
 // relay in order, when every relay advertises it redeems the tokens' issuer.
-func fastRouteThrough(directory map[string]onionAdvert, relays []string, tokens [][]byte) (*fastRoute, error) {
+func fastRouteThrough(directory onionAdverts, relays []string, tokens [][]byte) (*fastRoute, error) {
 	if len(tokens) != len(relays) {
 		return nil, fmt.Errorf("%w: %d tokens for %d relays", ErrOnionNoRoute, len(tokens), len(relays))
 	}
@@ -128,16 +82,16 @@ func tokensIssuer(tokens [][]byte) []byte {
 // authority that has not expired. Without one a relay is plain, whatever
 // it claims.
 func (a onionAdvert) fastFor(keyID []byte) bool {
-	return a.relay && len(keyID) > 0 && bytes.Equal(a.fastIssuer, keyID) && time.Now().Before(a.fastUntil)
+	return a.Relay && len(keyID) > 0 && bytes.Equal(a.FastIssuer, keyID) && time.Now().Before(a.fastUntil)
 }
 
 // fastIssuerOf is the issuer a consenting relay's advert names, nil for
 // none or a malformed one.
-func fastIssuerOf(env gossip.Envelope) []byte {
-	if !env.AdvertisedOnionRelay || len(env.AdvertisedOnionFastIssuer) != sha256.Size {
+func fastIssuerOf(role *gossip.OnionAdvert) []byte {
+	if !role.Relay || len(role.FastIssuer) != sha256.Size {
 		return nil
 	}
-	return append([]byte(nil), env.AdvertisedOnionFastIssuer...)
+	return append([]byte(nil), role.FastIssuer...)
 }
 
 // fastIssuer is the issuer this node advertises it redeems: set only on a
@@ -147,33 +101,6 @@ func (s *onionState) fastIssuer(relay OnionRelayConfig) []byte {
 		return nil
 	}
 	return s.fast.issuer.KeyID()
-}
-
-// hop is the layer relay i reads: the next hop, and on a fast route the
-// relay's pass, plus its token in the probe.
-func (r *onionRoute) hop(i int, probe bool) []byte {
-	last := i+1 == len(r.relays)
-	next := r.target
-	if !last {
-		next = r.relays[i+1]
-	}
-	nextID := decodePeerID(next)
-	if r.fast == nil {
-		if r.mailbox && last {
-			return append([]byte{onionMailboxHop}, nextID[:]...)
-		}
-		return nextID[:]
-	}
-	kind := fastHopNode
-	if r.mailbox && last {
-		kind = fastHopMailbox
-	}
-	hop := make([]byte, 0, fastHopSize+privacypass.TokenSize)
-	hop = append(append(append(hop, onionFastHop, kind), nextID[:]...), r.fast.passes[i][:]...)
-	if probe {
-		hop = append(hop, r.fast.tokens[i]...)
-	}
-	return hop
 }
 
 // fastRelay is a fast relay's redemption state: the pinned issuer, the
@@ -187,6 +114,9 @@ type fastRelay struct {
 
 	mu     sync.Mutex
 	passes map[[passSize]byte]*fastPass
+	// opening counts the passes whose tokens are being redeemed: they hold
+	// a place in the table, so a full relay refuses before a token is spent.
+	opening int
 }
 
 type fastPass struct {
@@ -224,11 +154,26 @@ func newFastRelay(config *FastRelayConfig) (*fastRelay, error) {
 	return &fastRelay{issuer: issuer, cert: cert, spent: spent, rate: kbps * 1024, passes: make(map[[passSize]byte]*fastPass)}, nil
 }
 
-// redeem spends token and opens pass on it.
-func (f *fastRelay) redeem(pass [passSize]byte, token []byte) bool {
-	if f.issuer.Redeem(token, f.spent) != nil {
-		return false
+// redeem spends token and opens pass on it. A relay whose table is full
+// refuses with onionReplyOverLimit before it touches the token.
+func (f *fastRelay) redeem(pass [passSize]byte, token []byte) (refusal onionReply, ok bool) {
+	if !f.reserve() {
+		return onionReplyOverLimit, false
 	}
+	redeemed := f.issuer.Redeem(token, f.spent) == nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.opening--
+	if !redeemed {
+		return onionReplyTokenRefused, false
+	}
+	f.passes[pass] = &fastPass{bucket: nat.NewTokenBucket(f.rate, f.rate), used: time.Now()}
+	return 0, true
+}
+
+// reserve holds a place in the pass table, after forgetting idle passes,
+// and reports whether one was free.
+func (f *fastRelay) reserve() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	now := time.Now()
@@ -237,10 +182,10 @@ func (f *fastRelay) redeem(pass [passSize]byte, token []byte) bool {
 			delete(f.passes, id)
 		}
 	}
-	if len(f.passes) >= fastPassLimit {
+	if len(f.passes)+f.opening >= fastPassLimit {
 		return false
 	}
-	f.passes[pass] = &fastPass{bucket: nat.NewTokenBucket(f.rate, f.rate), used: now}
+	f.opening++
 	return true
 }
 
@@ -259,26 +204,23 @@ func (f *fastRelay) charge(pass [passSize]byte, size int) (known, withinLimit bo
 	return true, open.bucket.Allow(size)
 }
 
-// admitFastForward checks a fast hop: the owner's consent, the token in a
-// probe, and the pass's own budget, which the relay's shared budget never
-// pays for. It answers the previous hop when it refuses.
-func (n *Node) admitFastForward(prev *peerConn, prevLeg string, hop onionHop, peeled onion.Peeled) bool {
-	fast := n.onion.fast
-	code := onionReplyTokenRefused
-	switch {
-	case !n.onion.relayConfig().Enabled:
-		code = onionReplyRefused
-	case fast == nil:
-	case hop.token != nil && !fast.redeem(hop.pass, hop.token):
-	default:
-		known, withinLimit := fast.charge(hop.pass, len(peeled.Next))
-		if known && withinLimit {
-			return true
-		}
-		if known {
-			code = onionReplyOverLimit
+// admit spends the token a probe carries on hop's pass, then charges the
+// pass for size bytes. A relay that is not fast refuses every fast hop.
+func (f *fastRelay) admit(hop onionHop, size int) (refusal onionReply, ok bool) {
+	if f == nil {
+		return onionReplyTokenRefused, false
+	}
+	if hop.token != nil {
+		if refusal, ok := f.redeem(hop.pass, hop.token); !ok {
+			return refusal, false
 		}
 	}
-	n.replyOnion(prev, prevLeg, peeled.Return, code)
-	return false
+	known, withinLimit := f.charge(hop.pass, size)
+	switch {
+	case !known:
+		return onionReplyTokenRefused, false
+	case !withinLimit:
+		return onionReplyOverLimit, false
+	}
+	return 0, true
 }

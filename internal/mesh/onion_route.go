@@ -50,66 +50,10 @@ var (
 	ErrOnionTimeout = errors.New("onion route not confirmed by the target in time")
 	// ErrOnionPayloadTooLarge means the payload exceeds MaxOnionPayload.
 	ErrOnionPayloadTooLarge = errors.New("onion payload exceeds the packet capacity")
+	// ErrOnionOptionInvalid means a caller's option is malformed, or names
+	// something the kind of route or rendezvous it opens cannot use.
+	ErrOnionOptionInvalid = errors.New("onion option invalid")
 )
-
-// OnionFailure says why a hop of an onion route failed.
-type OnionFailure int
-
-const (
-	// OnionHopUnreachable: the hop could not be reached by the one before it.
-	OnionHopUnreachable OnionFailure = iota + 1
-	// OnionRelayRefused: the relay's owner has not consented to relaying.
-	OnionRelayRefused
-	// OnionRelayOverLimit: the relay is over its bandwidth limit.
-	OnionRelayOverLimit
-	// OnionRelayTokenRefused: a fast relay refused the route's token, one
-	// it was handed before or not its issuer's, or no longer knows its pass.
-	OnionRelayTokenRefused
-)
-
-func (f OnionFailure) String() string {
-	switch f {
-	case OnionHopUnreachable:
-		return "unreachable"
-	case OnionRelayRefused:
-		return "refuses to relay"
-	case OnionRelayOverLimit:
-		return "over its bandwidth limit"
-	case OnionRelayTokenRefused:
-		return "refused the token"
-	}
-	return "failed"
-}
-
-// OnionHopError names the hop that broke a route. Hop counts from 1 along
-// the route; relays are 1..Relays and the target is Relays+1.
-type OnionHopError struct {
-	Hop    int
-	Relays int
-	Reason OnionFailure
-}
-
-func (e *OnionHopError) Error() string {
-	if e.Hop > e.Relays {
-		return fmt.Sprintf("onion target %s", e.Reason)
-	}
-	return fmt.Sprintf("onion relay %d of %d %s", e.Hop, e.Relays, e.Reason)
-}
-
-// OnionRouteOptions chooses the relays of a route. Relays, when set, names
-// them in order; otherwise Hops consenting relays (DefaultOnionRelays when
-// zero) are picked from the directory, preferring a connected first relay,
-// and with DistinctOperators no two of one operator.
-//
-// Tokens, on a rendezvous route, holds one Privacy Pass token per relay in
-// route order: every relay must then be a fast relay, each spends its token
-// when the route opens and carries the route on a budget of its own.
-type OnionRouteOptions struct {
-	Hops              int
-	Relays            []string
-	DistinctOperators bool
-	Tokens            [][]byte
-}
 
 // onionRoute is one open route: its relays in order and the onion keys of
 // every layer, the target's last. err is set once a hop reports a failure.
@@ -133,12 +77,12 @@ type onionRoute struct {
 // or CloseOnionRoute. A failure names the hop (*OnionHopError), or is
 // ErrOnionNoRoute or ErrOnionTimeout. The target is never contacted directly.
 func (n *Node) OpenOnionRoute(target string, opts OnionRouteOptions, timeout time.Duration) error {
-	return n.noteOnionError(n.openOnionRoute(target, opts, timeout))
+	return n.NoteError(n.openOnionRoute(target, opts, timeout))
 }
 
 func (n *Node) openOnionRoute(target string, opts OnionRouteOptions, timeout time.Duration) error {
-	if len(opts.Tokens) > 0 {
-		return fmt.Errorf("%w: tokens buy rendezvous routes only", ErrOnionNoRoute)
+	if err := opts.checkNodeRoute(); err != nil {
+		return err
 	}
 	route, err := n.buildOnionRoute(target, opts)
 	if err != nil {
@@ -183,7 +127,7 @@ func (n *Node) confirmOnionRoute(route *onionRoute, timeout time.Duration) error
 // it to arrive. It fails when no route is open or the payload is too large,
 // and returns the hop failure once a hop has reported one, closing the route.
 func (n *Node) SendOnion(target string, payload []byte) error {
-	return n.noteOnionError(n.sendOnion(target, payload))
+	return n.NoteError(n.sendOnion(target, payload))
 }
 
 func (n *Node) sendOnion(target string, payload []byte) error {
@@ -207,9 +151,9 @@ func (n *Node) sendOnion(target string, payload []byte) error {
 	return n.sendOnionPacket(route, n.onionExit(route, onionKindData, payload), nil)
 }
 
-// noteOnionError keeps a failure's text for LastError, which FFI hosts read
-// behind the coarse MOSS_ERR_ONION_* codes.
-func (n *Node) noteOnionError(err error) error {
+// NoteError keeps a failure's text for LastError, which FFI hosts read
+// behind the coarse MOSS_ERR_* codes, and returns it.
+func (n *Node) NoteError(err error) error {
 	if err != nil {
 		n.setLastError(err.Error())
 	}
@@ -223,8 +167,8 @@ func (n *Node) CloseOnionRoute(target string) {
 	n.onion.mu.Unlock()
 }
 
-// OnionRoute returns the relays of the open route to target, in order.
-func (n *Node) OnionRoute(target string) ([]string, bool) {
+// openRelays returns the relays of the open route to target, in order.
+func (n *Node) openRelays(target string) ([]string, bool) {
 	n.onion.mu.Lock()
 	defer n.onion.mu.Unlock()
 	route := n.onion.routes[target]
@@ -232,6 +176,27 @@ func (n *Node) OnionRoute(target string) ([]string, bool) {
 		return nil, false
 	}
 	return slices.Clone(route.relays), true
+}
+
+// OnionRelayInfo names one relay of an open route and who runs it.
+type OnionRelayInfo struct {
+	ID       string `json:"id"`
+	Operator string `json:"operator"`
+}
+
+// OnionRouteRelays returns the relays of the open route to target, in order,
+// each with the operator its advert declares ("" for none).
+func (n *Node) OnionRouteRelays(target string) ([]OnionRelayInfo, bool) {
+	relays, ok := n.openRelays(target)
+	if !ok {
+		return nil, false
+	}
+	directory := n.onion.directory.snapshot()
+	infos := make([]OnionRelayInfo, len(relays))
+	for i, id := range relays {
+		infos[i] = OnionRelayInfo{ID: id, Operator: directory[id].Operator}
+	}
+	return infos, true
 }
 
 func (n *Node) buildOnionRoute(target string, opts OnionRouteOptions) (*onionRoute, error) {
@@ -250,15 +215,26 @@ func (n *Node) buildOnionRoute(target string, opts OnionRouteOptions) (*onionRou
 	if err := n.checkOnionRelays(target, relays); err != nil {
 		return nil, err
 	}
-	route := &onionRoute{target: target, relays: relays}
+	if opts.DistinctOperators {
+		if err := directory.checkDistinct(append(slices.Clone(relays), target)); err != nil {
+			return nil, err
+		}
+	}
+	return newOnionRoute(directory, target, relays, targetAdvert.Key)
+}
+
+// newOnionRoute is a route to target through relays, sealed for the onion
+// key directory holds for each relay and for targetKey last.
+func newOnionRoute(directory onionAdverts, target string, relays []string, targetKey []byte) (*onionRoute, error) {
+	route := &onionRoute{target: target, relays: relays, keys: make([][]byte, 0, len(relays)+1)}
 	for _, relay := range relays {
 		advert, ok := directory[relay]
 		if !ok {
 			return nil, fmt.Errorf("%w: no onion key known for relay %s", ErrOnionNoRoute, shortPeerID(relay))
 		}
-		route.keys = append(route.keys, advert.key)
+		route.keys = append(route.keys, advert.Key)
 	}
-	route.keys = append(route.keys, targetAdvert.key)
+	route.keys = append(route.keys, targetKey)
 	return route, nil
 }
 
@@ -276,47 +252,29 @@ func (n *Node) checkOnionRelays(target string, relays []string) error {
 	return nil
 }
 
-func checkRelayCount(count int) error {
-	if count < MinOnionRelays || count > MaxOnionRelays {
-		return fmt.Errorf("%w: a route has %d to %d relays, not %d", ErrOnionNoRoute, MinOnionRelays, MaxOnionRelays, count)
-	}
-	return nil
-}
-
-// pickOnionRelays draws opts.Hops consenting relays at random. The first is
-// a relay this node is already connected to when there is one, so the
+// pickOnionRelays draws the relays opts asks for at random. The first is a
+// relay this node is already connected to when there is one, so the
 // sender's address is shown to as few relays as possible; the rest are drawn
-// from all other consenting relays alike.
-func (n *Node) pickOnionRelays(target string, opts OnionRouteOptions, directory map[string]onionAdvert) ([]string, error) {
-	hops := opts.Hops
-	if hops == 0 {
-		hops = DefaultOnionRelays
-	}
-	if err := checkRelayCount(hops); err != nil {
-		return nil, err
-	}
-	var connected, others []string
-	for id, advert := range directory {
-		if !advert.relay || id == target || id == n.localPeerID() {
-			continue
-		}
-		if n.directPeerConnected(id) {
-			connected = append(connected, id)
-		} else {
-			others = append(others, id)
-		}
-	}
-	if len(connected)+len(others) < hops {
-		return nil, fmt.Errorf("%w: %d consenting relays known, %d needed", ErrOnionNoRoute, len(connected)+len(others), hops)
-	}
-	shuffleIDs(connected)
-	shuffleIDs(others)
-	first := slices.Concat(connected, others)[:1]
-	rest, err := n.pickMiddleRelays(directory, hops-1, []string{first[0], target}, opts.DistinctOperators, nil)
+// from all other consenting relays alike. With DistinctOperators none shares
+// an operator with the target or another relay.
+func (n *Node) pickOnionRelays(target string, opts OnionRouteOptions, directory onionAdverts) ([]string, error) {
+	hops, err := opts.relayCount()
 	if err != nil {
 		return nil, err
 	}
-	return append(first, rest...), nil
+	targetOperator := directory.operatorOf(target)
+	candidates := n.consentingRelays(directory, func(id string, advert onionAdvert) bool {
+		return id == target || (opts.DistinctOperators && advert.operatorOf() == targetOperator)
+	})
+	if len(candidates) < hops {
+		return nil, fmt.Errorf("%w: %d consenting relays known, %d needed", ErrOnionNoRoute, len(candidates), hops)
+	}
+	first := candidates[0]
+	rest, err := n.pickMiddleRelays(directory, hops-1, []string{first, target}, opts.DistinctOperators, nil)
+	if err != nil {
+		return nil, err
+	}
+	return append([]string{first}, rest...), nil
 }
 
 // onionExit builds the payload route's target opens, signed for it by this
@@ -347,7 +305,7 @@ func onionExitSigned(target [32]byte, kind byte, data []byte) []byte {
 func (n *Node) sendOnionPacket(route *onionRoute, exit []byte, done chan error) error {
 	layers := make([]onion.Layer, 0, len(route.keys))
 	for i := range route.relays {
-		layers = append(layers, onion.Layer{Key: route.keys[i], Payload: route.hop(i, done != nil)})
+		layers = append(layers, onion.Layer{Key: route.keys[i], Payload: route.hop(i, done != nil).encode()})
 	}
 	layers = append(layers, onion.Layer{Key: route.keys[len(route.relays)], Payload: exit})
 	packet, circuit, err := onion.Seal(layers)
@@ -356,9 +314,7 @@ func (n *Node) sendOnionPacket(route *onionRoute, exit []byte, done chan error) 
 	}
 	leg := newLegID()
 	n.onion.sent.put(leg, &onionSent{circuit: circuit, route: route, done: done})
-	n.mu.RLock()
-	first := n.peers[route.relays[0]]
-	n.mu.RUnlock()
+	first := n.peerByID(route.relays[0])
 	if first == nil || !n.sendOrEnqueue(first, gossip.Envelope{Type: gossip.TypeOnion, RequestID: leg, Payload: packet}) {
 		failure := &OnionHopError{Hop: 1, Relays: len(route.relays), Reason: OnionHopUnreachable}
 		n.failOnionRoute(route, failure)
