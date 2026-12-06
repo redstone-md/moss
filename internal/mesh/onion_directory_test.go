@@ -1,9 +1,11 @@
 package mesh
 
 import (
+	"errors"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // signedAs is node's own advert re-signed under peerID, a spelling of
@@ -37,5 +39,17 @@ func TestOnionDirectoryOffersARefreshedAdvertAmongTheNewest(t *testing.T) {
 	newest := directory.newest(onionAdvertSnapshotCap)
 	if len(newest) == 0 || newest[0].peerID != "refreshed" || newest[0].issued != 2 {
 		t.Fatalf("newest = %v, want the refreshed advert first", newest)
+	}
+}
+
+func TestOnionRouteRefusesAHopCountOutOfRange(t *testing.T) {
+	o := newOnionNet(t)
+	sender, target := o.start(onionNodeSpec{}), o.start(onionNodeSpec{})
+	sender.onion.directory.learn(target.onion.localAdvert())
+	for _, hops := range []int{-1, MaxOnionRelays + 1} {
+		err := sender.OpenOnionRoute(onionID(target), OnionRouteOptions{Hops: hops}, time.Second)
+		if !errors.Is(err, ErrOnionNoRoute) {
+			t.Fatalf("hops %d: err = %v, want ErrOnionNoRoute", hops, err)
+		}
 	}
 }

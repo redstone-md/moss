@@ -244,8 +244,8 @@ func (n *Node) buildOnionRoute(target string, opts OnionRouteOptions) (*onionRou
 }
 
 func (n *Node) checkOnionRelays(target string, relays []string) error {
-	if len(relays) < MinOnionRelays || len(relays) > MaxOnionRelays {
-		return fmt.Errorf("%w: a route has %d to %d relays, not %d", ErrOnionNoRoute, MinOnionRelays, MaxOnionRelays, len(relays))
+	if err := checkRelayCount(len(relays)); err != nil {
+		return err
 	}
 	seen := map[string]bool{n.localPeerID(): true, target: true}
 	for _, relay := range relays {
@@ -257,6 +257,13 @@ func (n *Node) checkOnionRelays(target string, relays []string) error {
 	return nil
 }
 
+func checkRelayCount(count int) error {
+	if count < MinOnionRelays || count > MaxOnionRelays {
+		return fmt.Errorf("%w: a route has %d to %d relays, not %d", ErrOnionNoRoute, MinOnionRelays, MaxOnionRelays, count)
+	}
+	return nil
+}
+
 // pickOnionRelays draws hops consenting relays at random. The first is a
 // relay this node is already connected to when there is one, so the sender's
 // address is shown to as few relays as possible; the rest are drawn from all
@@ -264,6 +271,9 @@ func (n *Node) checkOnionRelays(target string, relays []string) error {
 func (n *Node) pickOnionRelays(target string, hops int, directory map[string]onionAdvert) ([]string, error) {
 	if hops == 0 {
 		hops = DefaultOnionRelays
+	}
+	if err := checkRelayCount(hops); err != nil {
+		return nil, err
 	}
 	var connected, others []string
 	for id, advert := range directory {
