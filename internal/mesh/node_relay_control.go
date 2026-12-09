@@ -550,6 +550,7 @@ func (n *Node) relayPromotionTargets() []string {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	targets := make([]string, 0, len(n.relayLocals))
+	spread := n.dialSpreadLocked(now)
 	for _, session := range n.relayLocals {
 		if !session.established {
 			continue
@@ -559,6 +560,11 @@ func (n *Node) relayPromotionTargets() []string {
 		}
 		until := n.directProbes[session.remotePeerID]
 		if !until.IsZero() && now.Before(until.Add(breather)) {
+			continue
+		}
+		// An upgrade is a dial this node chooses: it takes the pass's
+		// spread like discovery (node_subnet_limit.go).
+		if addr := n.knownPeers[session.remotePeerID].addr; !n.upgradeFitsLocked(spread, session.remotePeerID, addr, now) {
 			continue
 		}
 		// Stamp budget END, not start: the next re-arm waits out the whole

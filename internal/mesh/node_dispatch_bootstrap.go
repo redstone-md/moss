@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
-	"slices"
 	"sort"
 	"strconv"
 	"sync/atomic"
@@ -484,11 +483,9 @@ func (n *Node) bootstrapSeedTargets() []string {
 	}
 
 	sort.Strings(targets)
-	// One host, one seed per pass, and a subnet's limit at most: the sorted
-	// list keeps the first addrs of each, so a 41-port litter takes a single
-	// slot. Configured static peers are spared the subnet limit.
-	spread := n.dialSpreadLocked(now)
-	targets = slices.DeleteFunc(targets, func(addr string) bool { return !spread.take(addr, static[addr]) })
+	// One host per pass and a subnet's limit at most (node_subnet_limit.go):
+	// the sorted list keeps the first addrs, so a 41-port litter takes one.
+	targets = n.dialSpreadLocked(now).keep(targets, static)
 	selected := make([]string, 0, min(len(targets), limit))
 	for _, addr := range targets {
 		if budget <= 0 && !static[addr] {

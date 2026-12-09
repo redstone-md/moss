@@ -131,13 +131,12 @@ func (n *Node) repairCandidate(short []repairQuota, peerID string, info knownPee
 
 // selectDiscoveryTargetsLocked picks a pass's dials: every quota's repairs
 // and the exploration probe first, then ordinary growth in the slots they
-// left. Every pick must fit the pass's dial spread: one per host, and a
-// subnet's limit at most, anchors aside.
+// left. Every pick must fit the pass's dial spread (node_subnet_limit.go).
 func (n *Node) selectDiscoveryTargetsLocked(candidates []discoveredPeerTarget) []discoveredPeerTarget {
 	now := time.Now()
 	spread := n.dialSpreadLocked(now)
 	fits := func(target discoveredPeerTarget) bool {
-		return spread.take(target.addr, n.isAnchor(target.peerID))
+		return spread.take(target.addr, n.sparedLocked(target.peerID))
 	}
 	var picked, taken []discoveredPeerTarget
 	for _, quota := range n.repairQuotas() {

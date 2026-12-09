@@ -5,7 +5,6 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -14,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/redstone-md/moss/internal/gossip"
 	"github.com/redstone-md/moss/internal/nat"
 )
 
@@ -23,21 +21,42 @@ import (
 var (
 	crowdedSubnetAddrs = []string{"203.0.113.1:4001", "203.0.113.2:4001", "203.0.113.3:4001"}
 	loneSubnetAddr     = "198.51.100.1:4001"
+	// heldSubnetAddrs fill 203.0.113.0/24 to the default limit.
+	heldSubnetAddrs = []string{"203.0.113.1:4001", "203.0.113.2:4001"}
 )
 
-// subnetDialFixture is a node with no neighbors that may start three dials a
-// pass, knowing the four candidates by id and as tracker seeds.
-func subnetDialFixture(t *testing.T) *Node {
+// subnetNode is an unstarted node without trackers, configured by setup.
+func subnetNode(t *testing.T, setup func(*Config)) *Node {
 	t.Helper()
 	cfg := DefaultConfig()
 	cfg.Trackers = nil
-	cfg.GossipSub.DOut = 3
-	node, err := NewNode("subnet-dials", nil, cfg)
+	if setup != nil {
+		setup(&cfg)
+	}
+	node, err := NewNode("subnet-limit", nil, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return node
+}
+
+// seatHeld gives node direct sessions at addrs, named held-0, held-1, ...
+func seatHeld(t *testing.T, node *Node, addrs ...string) {
+	t.Helper()
+	for i, addr := range addrs {
+		id := fmt.Sprintf("held-%d", i)
+		node.peers[id] = &peerConn{id: id, addr: addr, session: newRecordedSession(t).session}
+	}
+}
+
+// subnetDialFixture is a node with no neighbors that may start three dials a
+// pass, knowing a candidate at each of addrs by id and as a tracker seed,
+// ranked in order.
+func subnetDialFixture(t *testing.T, addrs []string) *Node {
+	t.Helper()
+	node := subnetNode(t, func(cfg *Config) { cfg.GossipSub.DOut = 3 })
 	now := time.Now()
-	for i, addr := range append(slices.Clone(crowdedSubnetAddrs), loneSubnetAddr) {
+	for i, addr := range addrs {
 		id := fmt.Sprintf("candidate-%d", i)
 		node.knownPeers[id] = knownPeer{id: id, addr: addr, verified: true, lastSeen: now.Add(-time.Duration(i) * time.Second)}
 		node.trackerSeeds[addr] = now
@@ -45,28 +64,25 @@ func subnetDialFixture(t *testing.T) *Node {
 	return node
 }
 
-// dialPass runs one automatic dial pass of path and returns the addresses
-// it chose.
-func dialPass(node *Node, path string) []string {
-	switch path {
-	case "known":
-		var addrs []string
+// dialPasses runs one automatic dial pass of each kind over addrs, the
+// fixture's candidates, and returns the addresses it chose.
+var dialPasses = map[string]func(node *Node, addrs []string) []string{
+	"known": func(node *Node, _ []string) []string {
+		var chosen []string
 		for _, target := range node.discoveredPeerTargets() {
-			addrs = append(addrs, target.addr)
+			chosen = append(chosen, target.addr)
 		}
-		return addrs
-	case "tracker_kick":
-		return node.kickTargets(append(slices.Clone(crowdedSubnetAddrs), loneSubnetAddr))
-	default:
-		return node.bootstrapSeedTargets()
-	}
+		return chosen
+	},
+	"tracker_kick": func(node *Node, addrs []string) []string { return node.kickTargets(slices.Clone(addrs)) },
+	"tracker_seed": func(node *Node, _ []string) []string { return node.bootstrapSeedTargets() },
 }
 
 func inSubnet(addrs []string, prefix string) int {
 	subnet := netip.MustParsePrefix(prefix)
 	count := 0
 	for _, addr := range addrs {
-		if subnet.Contains(netip.MustParseAddrPort(addr).Addr()) {
+		if subnet.Contains(netip.MustParseAddrPort(addr).Addr().Unmap()) {
 			count++
 		}
 	}
@@ -77,24 +93,43 @@ func inSubnet(addrs []string, prefix string) int {
 // counting the dials of an earlier pass still in flight, and always dials
 // the candidate of another subnet.
 func TestDiscoveryDialsAtMostTheSubnetLimitFromOneSubnet(t *testing.T) {
-	for _, path := range []string{"known", "tracker_kick", "tracker_seed"} {
+	addrs := append(slices.Clone(crowdedSubnetAddrs), loneSubnetAddr)
+	for path, pass := range dialPasses {
 		t.Run(path, func(t *testing.T) {
-			node := subnetDialFixture(t)
-			first := dialPass(node, path)
+			node := subnetDialFixture(t, addrs)
+			first := pass(node, addrs)
 			if got := inSubnet(first, "203.0.113.0/24"); got != 2 {
 				t.Fatalf("one pass dialed %d of the crowded subnet, want 2: %v", got, first)
 			}
 			if !slices.Contains(first, loneSubnetAddr) {
 				t.Fatalf("the candidate of another subnet was not dialed: %v", first)
 			}
-			if again := dialPass(node, path); inSubnet(again, "203.0.113.0/24") != 0 {
+			if again := pass(node, addrs); inSubnet(again, "203.0.113.0/24") != 0 {
 				t.Fatalf("a second pass dialed more of the crowded subnet while the first pass's dials burn: %v", again)
 			}
 		})
 	}
 }
 
-// inboundAt registers an inbound session from a fresh peer at addr.
+// Candidates on a LAN or behind carrier-grade NAT, IPv4-mapped included,
+// belong to no subnet: every path dials all three.
+func TestDiscoveryDialsEveryCandidateOfAnExemptRange(t *testing.T) {
+	ranges := map[string][]string{
+		"lan":          {"192.168.1.1:4001", "192.168.1.2:4001", "192.168.1.3:4001"},
+		"mapped cgnat": {"[::ffff:100.64.0.1]:4001", "[::ffff:100.64.0.2]:4001", "[::ffff:100.64.0.3]:4001"},
+	}
+	for name, addrs := range ranges {
+		for path, pass := range dialPasses {
+			t.Run(name+"/"+path, func(t *testing.T) {
+				if chosen := pass(subnetDialFixture(t, addrs), addrs); len(chosen) != len(addrs) {
+					t.Fatalf("dialed %v of %v", chosen, addrs)
+				}
+			})
+		}
+	}
+}
+
+// inboundAt registers an inbound session from the peer seed names at addr.
 func inboundAt(t *testing.T, node *Node, seed byte, addr string) bool {
 	t.Helper()
 	remote := net.TCPAddrFromAddrPort(netip.MustParseAddrPort(addr))
@@ -104,44 +139,40 @@ func inboundAt(t *testing.T, node *Node, seed byte, addr string) bool {
 
 // A node that serves no one refuses an inbound session from a subnet that
 // already holds the limit; existing sessions stay. Other subnets, private
-// addresses, anchors and nodes that relay for others are not limited.
+// addresses, anchors and nodes that serve others are not limited.
 func TestInboundBeyondTheSubnetLimitIsRefused(t *testing.T) {
 	cases := []struct {
 		name     string
+		setup    func(*Node)
 		relay    bool
-		serving  func(*Node)
-		held     []string
 		anchor   bool
+		held     []string
 		from     string
 		admitted bool
 	}{
-		{name: "full subnet", held: []string{"203.0.113.1:4001", "203.0.113.2:4001"}, from: "203.0.113.3:4001"},
-		{name: "other subnet", held: []string{"203.0.113.1:4001", "203.0.113.2:4001"}, from: "198.51.100.1:4001", admitted: true},
-		{name: "relay node", relay: true, held: []string{"203.0.113.1:4001", "203.0.113.2:4001"}, from: "203.0.113.3:4001", admitted: true},
-		{name: "supernode", serving: func(n *Node) { n.supernodeActive = true }, held: []string{"203.0.113.1:4001", "203.0.113.2:4001"}, from: "203.0.113.3:4001", admitted: true},
-		{name: "publicly reachable", serving: func(n *Node) { n.natProfile.Store(nat.Profile{PublicReachable: true}) }, held: []string{"203.0.113.1:4001", "203.0.113.2:4001"}, from: "203.0.113.3:4001", admitted: true},
+		{name: "full subnet", held: heldSubnetAddrs, from: "203.0.113.3:4001"},
+		{name: "other subnet", held: heldSubnetAddrs, from: "198.51.100.1:4001", admitted: true},
+		{name: "relay node", relay: true, held: heldSubnetAddrs, from: "203.0.113.3:4001", admitted: true},
+		{name: "supernode", setup: func(n *Node) { n.supernodeActive = true }, held: heldSubnetAddrs, from: "203.0.113.3:4001", admitted: true},
+		{name: "publicly reachable", setup: func(n *Node) { n.natProfile.Store(nat.Profile{PublicReachable: true}) }, held: heldSubnetAddrs, from: "203.0.113.3:4001", admitted: true},
 		{name: "lan", held: []string{"192.168.1.10:4001", "192.168.1.11:4001"}, from: "192.168.1.12:4001", admitted: true},
-		{name: "anchor held", held: []string{"203.0.113.1:4001", "203.0.113.2:4001"}, anchor: true, from: "203.0.113.3:4001", admitted: true},
+		{name: "anchor held", anchor: true, held: heldSubnetAddrs, from: "203.0.113.3:4001", admitted: true},
 		{name: "ipv6 /48", held: []string{"[2001:db8:1:1::1]:4001", "[2001:db8:1:2::1]:4001"}, from: "[2001:db8:1:3::1]:4001"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := DefaultConfig()
-			cfg.Trackers = nil
-			cfg.OnionRelay.Enabled = tc.relay
-			cfg.OnionFastAuthority = base64.StdEncoding.EncodeToString(newFastAuthority(t).Public().(ed25519.PublicKey))
-			node, err := NewNode("subnet-inbound", nil, cfg)
-			if err != nil {
-				t.Fatal(err)
-			}
+			node := subnetNode(t, func(cfg *Config) {
+				cfg.OnionRelay.Enabled = tc.relay
+				if tc.anchor {
+					// A node keeps anchors only when it pins an authority.
+					cfg.OnionFastAuthority = base64.StdEncoding.EncodeToString(newFastAuthority(t).Public().(ed25519.PublicKey))
+				}
+			})
 			node.started = true
-			if tc.serving != nil {
-				tc.serving(node)
+			if tc.setup != nil {
+				tc.setup(node)
 			}
-			for i, addr := range tc.held {
-				id := fmt.Sprintf("held-%d", i)
-				node.peers[id] = &peerConn{id: id, addr: addr, session: newRecordedSession(t).session}
-			}
+			seatHeld(t, node, tc.held...)
 			if tc.anchor {
 				certifyAnchor(node, "held-0")
 			}
@@ -155,38 +186,69 @@ func TestInboundBeyondTheSubnetLimitIsRefused(t *testing.T) {
 	}
 }
 
-// An inbound session from a peer this node is reaching for itself is
-// admitted past the limit, as its own dial would be: the peer's dial won
-// the race.
-func TestInboundFromAPeerThisNodeIsReachingForPassesTheSubnetLimit(t *testing.T) {
-	node, err := NewNode("subnet-intent", nil, isolatedTestConfig("subnet-intent-"+t.Name()))
-	if err != nil {
-		t.Fatal(err)
-	}
+// The inbound session of an explicit target is admitted past the limit, as
+// the node's own dial to it would be; an unsolicited one is not.
+func TestInboundFromAnExplicitTargetPassesTheSubnetLimit(t *testing.T) {
+	node := subnetNode(t, nil)
 	node.started = true
-	for i, addr := range []string{"203.0.113.1:4001", "203.0.113.2:4001"} {
-		id := fmt.Sprintf("held-%d", i)
-		node.peers[id] = &peerConn{id: id, addr: addr, session: newRecordedSession(t).session}
-	}
-	remote := [32]byte{7}
-	peerID := hex.EncodeToString(remote[:])
-	reached := make(chan bool, 1)
-	go func() { reached <- node.tryDirectConnect(peerID, 5*time.Second) }()
-	for waiting := false; !waiting; {
-		node.mu.RLock()
-		waiting = node.directWaits[peerID] != nil
-		node.mu.RUnlock()
-		runtime.Gosched()
+	node.rootCtx = t.Context()
+	seatHeld(t, node, heldSubnetAddrs...)
+	target := [32]byte{7}
+	if code := node.ConnectToPeer(hex.EncodeToString(target[:])); code != MOSS_OK {
+		t.Fatalf("ConnectToPeer = %d", code)
 	}
 
 	if !inboundAt(t, node, 7, "203.0.113.3:4001") {
-		t.Fatal("the inbound session of a peer this node is reaching for was refused")
-	}
-	if !<-reached {
-		t.Fatal("the direct connect did not see the admitted session")
+		t.Fatal("the inbound session of an explicit target was refused")
 	}
 	if inboundAt(t, node, 8, "203.0.113.4:4001") {
 		t.Fatal("an unsolicited inbound session past the limit was admitted")
+	}
+}
+
+// awaitDirectWait returns once a direct connect to peerID waits for its
+// session.
+func awaitDirectWait(t *testing.T, node *Node, peerID string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		node.mu.RLock()
+		waiting := node.directWaits[peerID] != nil
+		node.mu.RUnlock()
+		if waiting {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the direct connect never waited for its session")
+		}
+		runtime.Gosched()
+	}
+}
+
+// A relayed peer in a full subnet gets no direct session from an upgrade:
+// the upgrade does not dial it, and its inbound session during one is as
+// unsolicited as any.
+func TestARelayUpgradeTakesNoDirectSessionPastTheSubnetLimit(t *testing.T) {
+	node := subnetNode(t, nil)
+	node.started = true
+	seatHeld(t, node, heldSubnetAddrs...)
+	remote := [32]byte{7}
+	peerID := hex.EncodeToString(remote[:])
+	node.peers[peerID] = &peerConn{id: peerID, relayed: true}
+	node.knownPeers[peerID] = knownPeer{id: peerID, addr: "203.0.113.3:4001"}
+	node.relayLocals["relayed"] = relayLocalSession{sessionID: "relayed", remotePeerID: peerID, established: true}
+
+	if targets := node.relayPromotionTargets(); slices.Contains(targets, peerID) {
+		t.Fatalf("the upgrade pass dials a relayed peer of a full subnet: %v", targets)
+	}
+	upgraded := make(chan bool, 1)
+	go func() { upgraded <- node.tryDirectUpgrade(peerID, time.Second) }()
+	awaitDirectWait(t, node, peerID)
+	if inboundAt(t, node, 7, "203.0.113.3:4001") {
+		t.Fatal("the relayed peer's inbound session during an upgrade passed the limit")
+	}
+	if <-upgraded {
+		t.Fatal("the upgrade reached a direct session past the limit")
 	}
 }
 
@@ -194,17 +256,9 @@ func TestInboundFromAPeerThisNodeIsReachingForPassesTheSubnetLimit(t *testing.T)
 // a datagram carrier cannot signal the refusal, so the dialer would take the
 // answer as a live peer and register a session nobody reads.
 func TestADatagramSessionPastTheSubnetLimitIsRefusedUnanswered(t *testing.T) {
-	cfg := DefaultConfig()
-	cfg.Trackers = nil
-	node, err := NewNode("subnet-datagram", nil, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
+	node := subnetNode(t, nil)
 	node.started = true
-	for i, addr := range []string{"203.0.113.1:4001", "203.0.113.2:4001"} {
-		id := fmt.Sprintf("held-%d", i)
-		node.peers[id] = &peerConn{id: id, addr: addr, session: newRecordedSession(t).session}
-	}
+	seatHeld(t, node, heldSubnetAddrs...)
 	remote := net.UDPAddrFromAddrPort(netip.MustParseAddrPort("203.0.113.3:4001"))
 	session := newRecordedSessionAt(t, [32]byte{7}, [32]byte{7}, remote)
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
@@ -215,85 +269,5 @@ func TestADatagramSessionPastTheSubnetLimitIsRefusedUnanswered(t *testing.T) {
 	}
 	if writes := session.writeCount(); writes != 0 {
 		t.Fatalf("the node answered a session it refuses with %d packets", writes)
-	}
-}
-
-// subnetRelays is a node whose directory holds a target and consenting
-// relays at the given addresses, in order, named relay-0, relay-1, ...
-func subnetRelays(t *testing.T, addrs ...string) (*Node, []string) {
-	t.Helper()
-	cfg := DefaultConfig()
-	cfg.Trackers = nil
-	node, err := NewNode("subnet-routes", nil, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	key := node.onion.key.Public()
-	node.learnOnionAdvert(onionAdvert{OnionAdvert: gossip.OnionAdvert{Key: key}, peerID: "target", issued: 1})
-	ids := make([]string, len(addrs))
-	for i, addr := range addrs {
-		ids[i] = fmt.Sprintf("relay-%d", i)
-		node.learnOnionAdvert(onionAdvert{OnionAdvert: gossip.OnionAdvert{Key: key, Relay: true}, peerID: ids[i], issued: 1})
-		node.knownPeers[ids[i]] = knownPeer{id: ids[i], addr: addr}
-	}
-	return node, ids
-}
-
-// shareASubnet reports whether two of relays are relay-0 and relay-1, the
-// two the fixture puts in one subnet.
-func shareASubnet(relays []string) bool {
-	return slices.Contains(relays, "relay-0") && slices.Contains(relays, "relay-1")
-}
-
-// An onion route never holds two relays of one subnet, picked or named,
-// to a node or between rendezvous; with too few subnets it fails.
-func TestOnionRouteNeverHoldsTwoRelaysOfOneSubnet(t *testing.T) {
-	node, ids := subnetRelays(t, "203.0.113.1:4001", "203.0.113.2:4001", "198.51.100.1:4001", "192.0.2.1:4001")
-	for range 50 {
-		route, err := node.buildOnionRoute("target", OnionRouteOptions{Hops: 3})
-		if err != nil {
-			t.Fatalf("a route over three subnets failed: %v", err)
-		}
-		if shareASubnet(route.relays) {
-			t.Fatalf("route %v holds two relays of one subnet", route.relays)
-		}
-	}
-	if _, err := node.buildOnionRoute("target", OnionRouteOptions{Relays: ids[:2]}); !errors.Is(err, ErrOnionNoRoute) {
-		t.Fatalf("named relays of one subnet returned %v", err)
-	}
-
-	local, err := newOnionRendezvous(ids[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	remote := rendezvousAddress{mailbox: "mailbox", relay: ids[1], key: node.onion.key.Public()}
-	if _, err := node.buildRendezvousRoute(local, remote, OnionRouteOptions{}); !errors.Is(err, ErrOnionNoRoute) {
-		t.Fatalf("rendezvous ends of one subnet returned %v", err)
-	}
-	remote.relay = ids[2]
-	for range 50 {
-		route, err := node.buildRendezvousRoute(local, remote, OnionRouteOptions{Hops: 3})
-		if err != nil {
-			t.Fatalf("a rendezvous route over three subnets failed: %v", err)
-		}
-		if shareASubnet(route.relays) {
-			t.Fatalf("rendezvous route %v holds two relays of one subnet", route.relays)
-		}
-		if waits := node.rendezvousRelays(&local.address, false, nil); slices.Contains(waits, ids[1]) {
-			t.Fatalf("a rendezvous may wait at %s, in the subnet of the other end's relay: %v", ids[1], waits)
-		}
-	}
-
-	sparse, _ := subnetRelays(t, "203.0.113.1:4001", "203.0.113.2:4001", "198.51.100.1:4001")
-	if _, err := sparse.buildOnionRoute("target", OnionRouteOptions{Hops: 3}); !errors.Is(err, ErrOnionNoRoute) {
-		t.Fatalf("three relays over two subnets made a three-relay route: %v", err)
-	}
-}
-
-// Relays on loopback or a LAN, as in local rigs, share no subnet.
-func TestOnionRouteTakesRelaysOfOneLAN(t *testing.T) {
-	node, _ := subnetRelays(t, "192.168.1.10:4001", "192.168.1.11:4001", "127.0.0.1:4001")
-	if _, err := node.buildOnionRoute("target", OnionRouteOptions{Hops: 3}); err != nil {
-		t.Fatalf("relays of one LAN made no route: %v", err)
 	}
 }

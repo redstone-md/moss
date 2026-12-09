@@ -69,10 +69,9 @@ type Config struct {
 	AnnounceJitterSec   int      `json:"announce_jitter_sec"`
 	ListenPort          int      `json:"listen_port"`
 	MaxPeers            int      `json:"max_peers"`
-	// MaxPeersPerSubnet caps the neighbors in one /24 (IPv4) or /48 (IPv6)
-	// that automatic discovery dials and, on a node that serves no one,
-	// that inbound admission accepts; zero means the default, 2. Private and
-	// loopback addresses and anchors are not counted.
+	// MaxPeersPerSubnet caps the neighbors in one /24 (IPv4) or /48 (IPv6);
+	// zero means the default, 2. What it limits and what it spares is stated
+	// in node_subnet_limit.go.
 	MaxPeersPerSubnet int      `json:"max_peers_per_subnet"`
 	StaticPeers       []string `json:"static_peers"`
 	// AnonymousRoomCores pins the cores ("host:port") anonymous rooms attach

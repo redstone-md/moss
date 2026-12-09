@@ -7,13 +7,21 @@ import (
 	"github.com/redstone-md/moss/internal/nat"
 )
 
-// Neighbors are spread over hosts and subnets. Automatic discovery dials one
-// record per host in a pass, so a machine with many port records takes one
-// slot, and holds at most Config.MaxPeersPerSubnet sessions and dials in one
-// /24 (IPv4) or /48 (IPv6), so one rented address block cannot fill a
-// node's neighborhood. A node that serves no one refuses inbound sessions
-// past the same limit. Private, loopback, link-local and carrier-grade NAT
-// addresses belong to no subnet, and anchors count against none.
+// Neighbors are spread over hosts and subnets. This is the one statement of
+// the rule; other comments point here.
+//
+//   - A dial pass (known peers, tracker seeds and kicks, relay upgrades)
+//     takes one record per host, and none into a /24 (IPv4) or /48 (IPv6)
+//     that already holds Config.MaxPeersPerSubnet direct sessions and dials
+//     in flight.
+//   - A node that serves no one (servesOthersLocked) refuses an unsolicited
+//     inbound session past the same limit.
+//   - Exempt: private, loopback, link-local and carrier-grade NAT addresses
+//     (they belong to no subnet), anchors, static peers, explicit targets
+//     (ConnectToPeer) and their inbound sessions, and dials the application
+//     makes itself. No existing session is ever closed.
+//   - Relayed sessions show no address of their own; relayedPeerCap bounds
+//     them, not this rule.
 
 // addrCap counts sessions and dials per address group, a host or a subnet,
 // and admits one more only while the group holds fewer than limit. The
@@ -23,11 +31,11 @@ type addrCap struct {
 	held  map[string]int
 }
 
-func (c addrCap) admits(group string) bool {
+func (c *addrCap) admits(group string) bool {
 	return group == "" || c.held[group] < c.limit
 }
 
-func (c addrCap) add(group string) {
+func (c *addrCap) add(group string) {
 	if group != "" {
 		c.held[group]++
 	}
@@ -50,8 +58,8 @@ func subnetOf(host string) string {
 }
 
 // subnetSessionsLocked counts the direct sessions per subnet, anchors aside.
-func (n *Node) subnetSessionsLocked() addrCap {
-	subnets := addrCap{limit: n.config.maxPeersPerSubnet(), held: make(map[string]int)}
+func (n *Node) subnetSessionsLocked() *addrCap {
+	subnets := &addrCap{limit: n.config.maxPeersPerSubnet(), held: make(map[string]int)}
 	for peerID, peer := range n.peers {
 		if peer != nil && !peer.relayed && !n.isAnchor(peerID) {
 			subnets.add(subnetOf(dialHost(peer.addr)))
@@ -64,15 +72,15 @@ func (n *Node) subnetSessionsLocked() addrCap {
 // per subnet the dials that keep its sessions and dials in flight within
 // the limit.
 type dialSpread struct {
-	hosts, subnets addrCap
+	hosts, subnets *addrCap
 }
 
 // dialSpreadLocked starts a pass's spread. A dial counts against its subnet
 // while it is in flight and for a handshake timeout after a pass picks its
 // host or it fails (hostDials), so consecutive passes cannot each take the
 // limit before the dials of the first report.
-func (n *Node) dialSpreadLocked(now time.Time) dialSpread {
-	spread := dialSpread{hosts: addrCap{limit: 1, held: make(map[string]int)}, subnets: n.subnetSessionsLocked()}
+func (n *Node) dialSpreadLocked(now time.Time) *dialSpread {
+	spread := &dialSpread{hosts: &addrCap{limit: 1, held: make(map[string]int)}, subnets: n.subnetSessionsLocked()}
 	for host, at := range n.hostDials {
 		if now.Sub(at) < n.config.HandshakeTimeout() || n.hostDialInFlight[host] > 0 {
 			spread.subnets.add(subnetOf(host))
@@ -82,8 +90,8 @@ func (n *Node) dialSpreadLocked(now time.Time) dialSpread {
 }
 
 // take reports whether a dial to addr fits the pass and counts it when it
-// does. exempt spares it the subnet limit: an anchor or a static peer.
-func (s dialSpread) take(addr string, exempt bool) bool {
+// does. exempt spares it the subnet limit.
+func (s *dialSpread) take(addr string, exempt bool) bool {
 	host, subnet := dialHost(addr), ""
 	if !exempt {
 		subnet = subnetOf(host)
@@ -96,13 +104,42 @@ func (s dialSpread) take(addr string, exempt bool) bool {
 	return true
 }
 
+// keep returns the addrs of ordered that fit the pass, in order, sparing
+// those exempt names the subnet limit.
+func (s *dialSpread) keep(ordered []string, exempt map[string]bool) []string {
+	kept := ordered[:0]
+	for _, addr := range ordered {
+		if s.take(addr, exempt[addr]) {
+			kept = append(kept, addr)
+		}
+	}
+	return kept
+}
+
+// upgradeFitsLocked reports whether a relay upgrade to peerID at addr fits
+// the pass's spread and, when it does, counts it in flight at its host.
+func (n *Node) upgradeFitsLocked(spread *dialSpread, peerID, addr string, now time.Time) bool {
+	if addr == "" {
+		return true
+	}
+	if !spread.take(addr, n.sparedLocked(peerID)) {
+		return false
+	}
+	n.hostDials[dialHost(addr)] = now
+	return true
+}
+
+// sparedLocked reports whether peerID is spared the subnet limit: an anchor
+// or an explicit target.
+func (n *Node) sparedLocked(peerID string) bool {
+	return n.isAnchor(peerID) || n.explicitTargets[peerID] != nil
+}
+
 // admitsLocked is the door a session passes before it takes a slot. An
 // allowlist admits only its peers: an empty one admits no one, and nil
 // keeps the open substrate; it gates registrations only, and DisallowPeer
-// tears down a live session. A node that serves no one admits a new
-// unsolicited inbound neighbor only while its subnet holds fewer than the
-// limit; the session of a peer it is reaching for itself is solicited, as
-// its own dial would be.
+// tears down a live session. Past it, an inbound session faces the subnet
+// limit (see the rule above).
 func (n *Node) admitsLocked(peerID, addr string, outbound bool) bool {
 	if n.allowlist != nil {
 		if _, ok := n.allowlist[peerID]; !ok {
@@ -110,8 +147,7 @@ func (n *Node) admitsLocked(peerID, addr string, outbound bool) bool {
 			return false
 		}
 	}
-	solicited := outbound || n.directIntents[peerID] > 0
-	if peer := n.peers[peerID]; solicited || (peer != nil && !peer.relayed) || n.servesOthersLocked() || n.isAnchor(peerID) {
+	if peer := n.peers[peerID]; outbound || (peer != nil && !peer.relayed) || n.sparedLocked(peerID) || n.servesOthersLocked() {
 		return true
 	}
 	if !n.subnetSessionsLocked().admits(subnetOf(dialHost(addr))) {
@@ -127,22 +163,4 @@ func (n *Node) admitsLocked(peerID, addr string, outbound bool) bool {
 // such a node in numbers, many from one carrier's subnet.
 func (n *Node) servesOthersLocked() bool {
 	return n.supernodeActive || n.natProfile.Load().(nat.Profile).PublicReachable || (n.onion != nil && n.onion.relayConfig().Enabled)
-}
-
-// intendDirect notes a direct connect this node runs to peerID until the
-// returned release is called.
-func (n *Node) intendDirect(peerID string) (release func()) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if n.directIntents == nil {
-		n.directIntents = make(map[string]int)
-	}
-	n.directIntents[peerID]++
-	return func() {
-		n.mu.Lock()
-		defer n.mu.Unlock()
-		if n.directIntents[peerID]--; n.directIntents[peerID] <= 0 {
-			delete(n.directIntents, peerID)
-		}
-	}
 }
