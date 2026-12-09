@@ -312,15 +312,17 @@ func TestDiscoveredPeerTargetsAvoidsGlareWithLowerIdPublicPeers(t *testing.T) {
 	}
 	node.natProfile.Store(nat.Profile{Type: nat.TypePublic, PublicReachable: true})
 
-	// Ids that sort strictly below / above our (random) local id.
+	// Ids that sort strictly below / above our (random) local id, each in a
+	// subnet of its own so the second pass's dials are not held back by the
+	// first pass's dials still in flight.
 	lowerPublic := strings.Repeat("0", 64)
 	higherPublic := strings.Repeat("f", 64)
 	lowerPrivate := "0" + strings.Repeat("1", 63)
 
 	node.mu.Lock()
-	node.knownPeers[lowerPublic] = knownPeer{id: lowerPublic, addr: "203.0.113.1:4001", verified: true, publicReachable: true}
-	node.knownPeers[higherPublic] = knownPeer{id: higherPublic, addr: "203.0.113.2:4001", verified: true, publicReachable: true}
-	node.knownPeers[lowerPrivate] = knownPeer{id: lowerPrivate, addr: "203.0.113.3:4001", verified: true, publicReachable: false}
+	node.knownPeers[lowerPublic] = knownPeer{id: lowerPublic, addr: "203.0.1.1:4001", verified: true, publicReachable: true}
+	node.knownPeers[higherPublic] = knownPeer{id: higherPublic, addr: "203.0.2.1:4001", verified: true, publicReachable: true}
+	node.knownPeers[lowerPrivate] = knownPeer{id: lowerPrivate, addr: "203.0.3.1:4001", verified: true, publicReachable: false}
 	node.mu.Unlock()
 
 	got := make(map[string]bool)
