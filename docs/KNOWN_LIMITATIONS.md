@@ -42,7 +42,8 @@ This document exists to keep repository claims aligned with current runtime beha
   refuses an inbound or hole punched session past it, a contact's included
   unless the application asked for that contact (`ConnectToPeer`). Anchors,
   explicit targets, the relays a node reaches for its own onion routes and
-  rendezvous, and dials to static peers or by `Connect` are not limited.
+  rendezvous, and dials to static peers or by `Connect` are not limited;
+  the sessions of anchors and explicit targets take no room in their subnet.
   A node that consents to onion relaying, is a supernode or is publicly
   reachable accepts any number.
 - Relayed sessions show no address of their own and are not counted: only

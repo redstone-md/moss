@@ -59,11 +59,12 @@ func subnetOf(host string) string {
 	return prefix.String()
 }
 
-// subnetSessionsLocked counts the direct sessions per subnet, anchors aside.
+// subnetSessionsLocked counts the direct sessions per subnet, those of
+// peers spared the limit aside.
 func (n *Node) subnetSessionsLocked() *addrCap {
 	subnets := &addrCap{limit: n.config.maxPeersPerSubnet(), held: make(map[string]int)}
 	for peerID, peer := range n.peers {
-		if peer != nil && !peer.relayed && !n.isAnchor(peerID) {
+		if peer != nil && !peer.relayed && !n.sparedLocked(peerID) {
 			subnets.add(subnetOf(dialHost(peer.addr)))
 		}
 	}
