@@ -182,28 +182,32 @@ func TestFFIRetiringARendezvousNeverLeavesTheNodeWithoutARelay(t *testing.T) {
 	address := openWhenRelayKnown(t, handle)
 	held := strings.Split(address, ".")
 	foreign := strings.Repeat("ab", 32) + "." + held[1] + "." + held[2]
-	malformed := "not an address"
 
+	// The export hands NULL on as "".
 	refusals := []struct {
 		handle  int64
-		address *string
+		address string
 		want    int32
 	}{
-		{-99, nil, mesh.MOSS_ERR_INVALID_HANDLE},
-		{handle, nil, mesh.MOSS_ERR_CONFIG_INVALID},
-		{handle, &malformed, mesh.MOSS_ERR_CONFIG_INVALID},
-		{handle, &foreign, mesh.MOSS_ERR_ONION_NO_ROUTE},
-		{-99, &address, mesh.MOSS_ERR_INVALID_HANDLE},
+		{-99, "", mesh.MOSS_ERR_INVALID_HANDLE},
+		{handle, foreign, mesh.MOSS_ERR_ONION_NO_ROUTE},
+		{handle, "", mesh.MOSS_ERR_CONFIG_INVALID},
+		{handle, "not an address", mesh.MOSS_ERR_CONFIG_INVALID},
+		{-99, address, mesh.MOSS_ERR_INVALID_HANDLE},
 	}
 	for i, r := range refusals {
 		if code := retireOnionRendezvous(r.handle, r.address); code != r.want {
 			t.Fatalf("refusal %d returned %d, want %d", i, code, r.want)
 		}
+		// NULL follows a foreign address: its own reason replaces that one.
+		if r.handle == handle && r.address == "" && !strings.Contains(registry[handle].LastError(), "malformed") {
+			t.Fatalf("a NULL address left Moss_LastError %q", registry[handle].LastError())
+		}
 	}
-	if code := retireOnionRendezvous(handle, &address); code != mesh.MOSS_OK {
+	if code := retireOnionRendezvous(handle, address); code != mesh.MOSS_OK {
 		t.Fatalf("after refusals the held rendezvous did not retire: %d: %s", code, registry[handle].LastError())
 	}
-	if code := retireOnionRendezvous(handle, &address); code != mesh.MOSS_ERR_ONION_NO_ROUTE {
+	if code := retireOnionRendezvous(handle, address); code != mesh.MOSS_ERR_ONION_NO_ROUTE {
 		t.Fatalf("retiring a rendezvous no longer held returned %d", code)
 	}
 	if _, code := openOnionRendezvous(handle, "", 0, nil, 5*time.Second); code != mesh.MOSS_OK {

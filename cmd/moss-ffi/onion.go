@@ -104,29 +104,22 @@ func Moss_CloseOnionRendezvous(handle C.MossHandle, address *C.char) C.int32_t {
 // so a call that went silent reopens elsewhere when another relay is known.
 // It refuses a NULL or malformed address with MOSS_ERR_CONFIG_INVALID, and
 // one this node does not hold with MOSS_ERR_ONION_NO_ROUTE, retiring
-// nothing.
+// nothing; Moss_LastError then says why.
 //
 //export Moss_RetireOnionRendezvous
 func Moss_RetireOnionRendezvous(handle C.MossHandle, address *C.char) C.int32_t {
-	var text *string
-	if address != nil {
-		held := C.GoString(address)
-		text = &held
-	}
-	return C.int32_t(retireOnionRendezvous(int64(handle), text))
+	return C.int32_t(retireOnionRendezvous(int64(handle), cString(address)))
 }
 
 // retireOnionRendezvous is the body of Moss_RetireOnionRendezvous: address
-// is nil for NULL. Like closeOnion it checks the handle first.
-func retireOnionRendezvous(handle int64, address *string) int32 {
+// is empty for NULL, which fails to parse like any malformed address and
+// sets LastError. Like closeOnion it checks the handle first.
+func retireOnionRendezvous(handle int64, address string) int32 {
 	node, code := getNode(handle)
 	if code != mesh.MOSS_OK {
 		return code
 	}
-	if address == nil {
-		return mesh.MOSS_ERR_CONFIG_INVALID
-	}
-	return onionErrorCode(node.RetireOnionRendezvous(*address))
+	return onionErrorCode(node.RetireOnionRendezvous(address))
 }
 
 // closeOnion is the body of both close exports: it hands name to close.
