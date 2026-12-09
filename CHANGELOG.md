@@ -54,7 +54,7 @@ resolved them must keep resolving them.
   once it shows it is no anchor while the node is past its goal. A full
   onion directory keeps the adverts of peers the node holds a session
   with. MeshInfo reports `anchor_peer_count`.
-- **Neighbors spread over subnets.** Automatic discovery
+- **Neighbors and onion routes spread over subnets.** Automatic discovery
   holds at most `max_peers_per_subnet` (default 2) sessions and dials in
   one /24 (IPv4) or /48 (IPv6), and a node that serves no one refuses
   inbound sessions past that limit, so one rented address block cannot take
@@ -62,7 +62,8 @@ resolved them must keep resolving them.
   consent, an active supernode, a publicly reachable node) accept any
   number; private, loopback and carrier-grade NAT addresses, anchors,
   static peers and explicit dials are not limited, and no session is
-  closed.
+  closed. No two relays of an onion route or rendezvous share a subnet;
+  with too few subnets the route fails with `ErrOnionNoRoute`.
 
 ### Changed
 - **Mailbox envelopes name their mailbox in its own field.** Mailbox

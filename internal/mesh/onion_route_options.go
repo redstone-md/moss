@@ -5,8 +5,8 @@ import "fmt"
 // OnionRouteOptions chooses the relays of a route. Relays, when set, names
 // them in order; otherwise Hops consenting relays (DefaultOnionRelays when
 // zero) are picked from the directory, preferring a connected first relay.
-// With DistinctOperators, named or picked, no two relays and the target
-// share an operator.
+// Named or picked, no two relays share a subnet (see routeSpread), and with
+// DistinctOperators no two relays and the target share an operator.
 //
 // A route kind refuses a field it cannot use with ErrOnionOptionInvalid:
 // a route to a node id takes no Tokens, and a Hops that differs from the

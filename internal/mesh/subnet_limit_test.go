@@ -3,12 +3,15 @@ package mesh
 import (
 	"crypto/ed25519"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/redstone-md/moss/internal/gossip"
 )
 
 // Three candidates share 203.0.113.0/24; the fourth, ranked last, is the
@@ -139,5 +142,85 @@ func TestInboundBeyondTheSubnetLimitIsRefused(t *testing.T) {
 				t.Fatalf("an existing session was torn down: %d of %d left", len(node.peers), len(tc.held))
 			}
 		})
+	}
+}
+
+// subnetRelays is a node whose directory holds a target and consenting
+// relays at the given addresses, in order, named relay-0, relay-1, ...
+func subnetRelays(t *testing.T, addrs ...string) (*Node, []string) {
+	t.Helper()
+	cfg := DefaultConfig()
+	cfg.Trackers = nil
+	node, err := NewNode("subnet-routes", nil, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := node.onion.key.Public()
+	node.learnOnionAdvert(onionAdvert{OnionAdvert: gossip.OnionAdvert{Key: key}, peerID: "target", issued: 1})
+	ids := make([]string, len(addrs))
+	for i, addr := range addrs {
+		ids[i] = fmt.Sprintf("relay-%d", i)
+		node.learnOnionAdvert(onionAdvert{OnionAdvert: gossip.OnionAdvert{Key: key, Relay: true}, peerID: ids[i], issued: 1})
+		node.knownPeers[ids[i]] = knownPeer{id: ids[i], addr: addr}
+	}
+	return node, ids
+}
+
+// shareASubnet reports whether two of relays are relay-0 and relay-1, the
+// two the fixture puts in one subnet.
+func shareASubnet(relays []string) bool {
+	return slices.Contains(relays, "relay-0") && slices.Contains(relays, "relay-1")
+}
+
+// An onion route never holds two relays of one subnet, picked or named,
+// to a node or between rendezvous; with too few subnets it fails.
+func TestOnionRouteNeverHoldsTwoRelaysOfOneSubnet(t *testing.T) {
+	node, ids := subnetRelays(t, "203.0.113.1:4001", "203.0.113.2:4001", "198.51.100.1:4001", "192.0.2.1:4001")
+	for range 50 {
+		route, err := node.buildOnionRoute("target", OnionRouteOptions{Hops: 3})
+		if err != nil {
+			t.Fatalf("a route over three subnets failed: %v", err)
+		}
+		if shareASubnet(route.relays) {
+			t.Fatalf("route %v holds two relays of one subnet", route.relays)
+		}
+	}
+	if _, err := node.buildOnionRoute("target", OnionRouteOptions{Relays: ids[:2]}); !errors.Is(err, ErrOnionNoRoute) {
+		t.Fatalf("named relays of one subnet returned %v", err)
+	}
+
+	local, err := newOnionRendezvous(ids[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote := rendezvousAddress{mailbox: "mailbox", relay: ids[1], key: node.onion.key.Public()}
+	if _, err := node.buildRendezvousRoute(local, remote, OnionRouteOptions{}); !errors.Is(err, ErrOnionNoRoute) {
+		t.Fatalf("rendezvous ends of one subnet returned %v", err)
+	}
+	remote.relay = ids[2]
+	for range 50 {
+		route, err := node.buildRendezvousRoute(local, remote, OnionRouteOptions{Hops: 3})
+		if err != nil {
+			t.Fatalf("a rendezvous route over three subnets failed: %v", err)
+		}
+		if shareASubnet(route.relays) {
+			t.Fatalf("rendezvous route %v holds two relays of one subnet", route.relays)
+		}
+		if waits := node.rendezvousRelays(&local.address, false, nil); slices.Contains(waits, ids[1]) {
+			t.Fatalf("a rendezvous may wait at %s, in the subnet of the other end's relay: %v", ids[1], waits)
+		}
+	}
+
+	sparse, _ := subnetRelays(t, "203.0.113.1:4001", "203.0.113.2:4001", "198.51.100.1:4001")
+	if _, err := sparse.buildOnionRoute("target", OnionRouteOptions{Hops: 3}); !errors.Is(err, ErrOnionNoRoute) {
+		t.Fatalf("three relays over two subnets made a three-relay route: %v", err)
+	}
+}
+
+// Relays on loopback or a LAN, as in local rigs, share no subnet.
+func TestOnionRouteTakesRelaysOfOneLAN(t *testing.T) {
+	node, _ := subnetRelays(t, "192.168.1.10:4001", "192.168.1.11:4001", "127.0.0.1:4001")
+	if _, err := node.buildOnionRoute("target", OnionRouteOptions{Hops: 3}); err != nil {
+		t.Fatalf("relays of one LAN made no route: %v", err)
 	}
 }

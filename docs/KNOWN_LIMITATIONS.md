@@ -143,11 +143,17 @@ seeing both ends. They are not a mixnet:
 - **Timing.** Packets are forwarded at once, without mixing, delays or cover
   traffic. Someone who watches the first and the last relay, or runs both,
   can match the two ends by timing and volume.
-- **Operators.** A route is of distinct operators only when asked
-  (`distinct_operators`), and an operator is what a relay declares
-  (`onion_relay.operator`), like Tor's relay family. It keeps honest
-  operators apart; one party running many relays under different names, or
-  none, still gets both ends of a route through two of them.
+- **Operators.** No two relays of a route are in one /24 (IPv4) or /48
+  (IPv6), judged by the address this node knows each relay at, so one party
+  renting an address block cannot hold both ends of a route. Adverts carry
+  no address: a relay this node knows only by advert, such as the other
+  end's rendezvous relay, or one at a private address, shares a subnet with
+  none, and a party with addresses in several subnets still gets both ends.
+  A route is of distinct operators only when asked (`distinct_operators`),
+  and an operator is what a relay declares (`onion_relay.operator`), like
+  Tor's relay family. It keeps honest operators apart; one party running
+  many relays under different names, or none, still gets both ends of a
+  route through two of them.
 - **Directory.** Onion keys and relay consent travel in flooded onion
   adverts, a new gossip type that older nodes neither read nor forward. A
   sender can only route through relays and to targets whose advert reached

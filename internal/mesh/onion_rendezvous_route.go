@@ -10,10 +10,11 @@ import (
 // local to the peer's at remote and confirms it end to end. The route runs
 // through local's relay first and remote's relay last, with hops relays in
 // all (2 when zero, at most 3); a middle relay is drawn from consenting
-// relays, of an operator neither end's relay has when DistinctOperators is
-// set. Packets are signed by local's mailbox key, so the peer receives them
-// under local's mailbox id. The route is kept under remote's mailbox id for
-// SendOnion, OnionRouteRelays and CloseOnionRoute.
+// relays, of a subnet neither end's relay is in and, when DistinctOperators
+// is set, of an operator neither has. Packets are signed by local's mailbox
+// key, so the peer receives them under local's mailbox id. The route is
+// kept under remote's mailbox id for SendOnion, OnionRouteRelays and
+// CloseOnionRoute.
 func (n *Node) OpenOnionRendezvousRoute(local, remote string, opts OnionRouteOptions, timeout time.Duration) error {
 	return n.NoteError(n.openOnionRendezvousRoute(local, remote, opts, timeout))
 }
@@ -51,16 +52,15 @@ func (n *Node) buildRendezvousRoute(local *onionRendezvous, remote rendezvousAdd
 		return nil, fmt.Errorf("%w: both ends wait at relay %s", ErrOnionNoRoute, shortPeerID(ends[1]))
 	}
 	directory := n.onion.directory.snapshot()
-	if opts.DistinctOperators {
-		if err := directory.checkDistinct(ends); err != nil {
-			return nil, err
-		}
+	spread := n.newRouteSpread(directory, opts.DistinctOperators)
+	if err := spread.check(ends, ""); err != nil {
+		return nil, err
 	}
 	issuer := tokensIssuer(opts.Tokens)
 	if len(opts.Tokens) > 0 && issuer == nil {
 		return nil, fmt.Errorf("%w: the tokens name no one issuer", ErrOnionNoRoute)
 	}
-	middle, err := n.pickMiddleRelays(directory, hops-2, ends, opts.DistinctOperators, issuer)
+	middle, err := n.pickMiddleRelays(spread, hops-2, ends, issuer)
 	if err != nil {
 		return nil, err
 	}

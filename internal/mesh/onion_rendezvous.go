@@ -46,8 +46,8 @@ var ErrOnionAddressInvalid = errors.New("onion rendezvous address is malformed")
 
 // OnionRendezvousOptions chooses the relay a rendezvous waits at. Avoid is
 // the other end's rendezvous address: its relay is never chosen, so no relay
-// holds both ends' sessions, and with DistinctOperators neither is any relay
-// of the same operator.
+// holds both ends' sessions, nor any relay of its subnet, nor with
+// DistinctOperators any relay of its operator.
 type OnionRendezvousOptions struct {
 	Avoid             string
 	DistinctOperators bool
@@ -180,12 +180,12 @@ func (n *Node) CloseOnionRendezvous(address string) {
 // shuffled among themselves; a relay's fast claim changes nothing else.
 func (n *Node) rendezvousRelays(avoid *rendezvousAddress, distinct bool, fastIssuer []byte) []string {
 	directory := n.onion.directory.snapshot()
-	avoidOperator := ""
-	if avoid != nil && distinct {
-		avoidOperator = directory.operatorOf(avoid.relay)
+	spread := n.newRouteSpread(directory, distinct)
+	if avoid != nil {
+		spread.hold(avoid.relay, true)
 	}
-	ordered := n.consentingRelays(directory, func(id string, advert onionAdvert) bool {
-		return avoid != nil && (id == avoid.relay || (distinct && advert.operatorOf() == avoidOperator))
+	ordered := n.consentingRelays(directory, func(id string, _ onionAdvert) bool {
+		return avoid != nil && (id == avoid.relay || spread.clashes(id))
 	})
 	if guard := n.onion.rendezvous.currentGuard(); slices.Contains(ordered, guard) {
 		ordered = slices.Concat([]string{guard}, slices.DeleteFunc(ordered, func(id string) bool { return id == guard }))

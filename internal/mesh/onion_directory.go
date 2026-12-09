@@ -293,19 +293,6 @@ func (a onionAdverts) operatorOf(id string) string {
 	return onionAdvert{peerID: id}.operatorOf()
 }
 
-// checkDistinct refuses a route on which two of ids share an operator.
-func (a onionAdverts) checkDistinct(ids []string) error {
-	seen := make(map[string]string, len(ids))
-	for _, id := range ids {
-		operator := a.operatorOf(id)
-		if other, taken := seen[operator]; taken {
-			return fmt.Errorf("%w: %s and %s share an operator", ErrOnionNoRoute, shortPeerID(other), shortPeerID(id))
-		}
-		seen[operator] = id
-	}
-	return nil
-}
-
 // consentingRelays lists the consenting relays in directory other than
 // this node and those skip names, in random order but relays this node
 // holds a session with first: such a relay learns nothing new from this
@@ -323,28 +310,23 @@ func (n *Node) consentingRelays(directory onionAdverts, skip func(id string, adv
 	return slices.Concat(connected, others)
 }
 
-// pickMiddleRelays draws count consenting relays that are neither this node
-// nor one of taken, with distinct set of no operator already on the route or
-// drawn before, and with fastIssuer set only fast relays for its tokens.
-func (n *Node) pickMiddleRelays(directory onionAdverts, count int, taken []string, distinct bool, fastIssuer []byte) ([]string, error) {
+// pickMiddleRelays draws count consenting relays other than this node and
+// taken, the hops spread already holds, each kept apart from every hop by
+// spread, and with fastIssuer set only fast relays for its tokens.
+func (n *Node) pickMiddleRelays(spread routeSpread, count int, taken []string, fastIssuer []byte) ([]string, error) {
 	if count == 0 {
 		return nil, nil
 	}
-	operators := map[string]bool{}
-	for _, id := range taken {
-		operators[directory.operatorOf(id)] = true
-	}
 	local := n.localPeerID()
-	candidates := directory.relays(func(id string, advert onionAdvert) bool {
+	candidates := spread.directory.relays(func(id string, advert onionAdvert) bool {
 		return id == local || slices.Contains(taken, id) || (fastIssuer != nil && !advert.fastFor(fastIssuer))
 	})
 	var picked []string
 	for _, id := range candidates {
-		operator := directory.operatorOf(id)
-		if distinct && operators[operator] {
+		if spread.clashes(id) {
 			continue
 		}
-		operators[operator] = true
+		spread.hold(id, true)
 		if picked = append(picked, id); len(picked) == count {
 			return picked, nil
 		}

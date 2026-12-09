@@ -447,6 +447,10 @@ replaces any previous route to the peer.
 - `hops` is the relay count, `0` for the default of 2, at most 3. Relays are
   drawn at random from consenting relays, the first one from relays this
   node is already connected to when there is one.
+- No two relays of a route, picked or named, to a node or between
+  rendezvous, are in one /24 (IPv4) or /48 (IPv6), judged by the address
+  this node knows each relay at. Too few relays of distinct subnets fail the
+  route with `MOSS_ERR_ONION_NO_ROUTE`.
 - A route to a node id shows the sender that id, which any node can dial.
   Two ends that must stay hidden from each other meet at rendezvous instead
   (below).
@@ -539,13 +543,15 @@ int32_t Moss_OpenOnionRendezvousRoute(MossHandle handle, const char* local,
 `Moss_OpenOnionRendezvous` returns the address to hand over,
 `<mailbox>.<relay>.<key>` in hex, or `NULL` with `Moss_LastError` set; free
 it with `Moss_Free`. `avoid` is the other end's address when it already has
-one: its relay is never chosen, so no relay holds both ends' sessions, and
-with `distinct_operators` set neither is a relay of the same operator.
+one: its relay is never chosen, so no relay holds both ends' sessions, nor
+a relay of its subnet, and with `distinct_operators` set neither is a relay
+of the same operator.
 
 `Moss_OpenOnionRendezvousRoute` builds and confirms the route from `local`
 (an address this node opened) to `remote` over `hops` relays in all (`0` for
-2, at most 3), all of distinct operators when `distinct_operators` is `1`.
-It refuses (`MOSS_ERR_ONION_NO_ROUTE`) when both ends wait at one relay.
+2, at most 3), all of distinct subnets, and of distinct operators when
+`distinct_operators` is `1`. It refuses (`MOSS_ERR_ONION_NO_ROUTE`) when
+both ends wait at one relay or in one subnet.
 The route is then known by `remote`'s mailbox id, the first field of its
 address: `Moss_SendOnion`, `Moss_OnionRouteRelays`,
 `Moss_CloseOnionRoute` and event 13 use it, and `remote`'s packets arrive
@@ -649,7 +655,8 @@ The relay keeps the operator it was configured with.
 
 The Go API is `OpenOnionRoute(peerID, OnionRouteOptions{Hops, Relays,
 DistinctOperators}, timeout)` (with `DistinctOperators`, named or picked,
-no two relays and the target share an operator), `OpenOnionRendezvous`,
+no two relays and the target share an operator; no two relays ever share a
+subnet), `OpenOnionRendezvous`,
 `OpenOnionRendezvousRoute`, `CloseOnionRendezvous`, `SendOnion`,
 `CloseOnionRoute`, `OnionRouteRelays`, `SetOnionRelay`,
 `OnionRelay`, `Config.OnionRelay` and `Config.OnionFastAuthority`; failures are `*OnionHopError` (with
