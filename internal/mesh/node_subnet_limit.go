@@ -123,5 +123,5 @@ func (n *Node) admitsLocked(peerID, addr string, outbound bool) bool {
 // or is publicly reachable and so a supernode candidate. Clients land on
 // such a node in numbers, many from one carrier's subnet.
 func (n *Node) servesOthersLocked() bool {
-	return n.supernodeActive || n.natProfile.Load().(nat.Profile).PublicReachable || n.onion.relayConfig().Enabled
+	return n.supernodeActive || n.natProfile.Load().(nat.Profile).PublicReachable || (n.onion != nil && n.onion.relayConfig().Enabled)
 }

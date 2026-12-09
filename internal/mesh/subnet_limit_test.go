@@ -1,6 +1,7 @@
 package mesh
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/base64"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/redstone-md/moss/internal/gossip"
+	"github.com/redstone-md/moss/internal/nat"
 )
 
 // Three candidates share 203.0.113.0/24; the fourth, ranked last, is the
@@ -105,6 +107,7 @@ func TestInboundBeyondTheSubnetLimitIsRefused(t *testing.T) {
 	cases := []struct {
 		name     string
 		relay    bool
+		serving  func(*Node)
 		held     []string
 		anchor   bool
 		from     string
@@ -113,6 +116,8 @@ func TestInboundBeyondTheSubnetLimitIsRefused(t *testing.T) {
 		{name: "full subnet", held: []string{"203.0.113.1:4001", "203.0.113.2:4001"}, from: "203.0.113.3:4001"},
 		{name: "other subnet", held: []string{"203.0.113.1:4001", "203.0.113.2:4001"}, from: "198.51.100.1:4001", admitted: true},
 		{name: "relay node", relay: true, held: []string{"203.0.113.1:4001", "203.0.113.2:4001"}, from: "203.0.113.3:4001", admitted: true},
+		{name: "supernode", serving: func(n *Node) { n.supernodeActive = true }, held: []string{"203.0.113.1:4001", "203.0.113.2:4001"}, from: "203.0.113.3:4001", admitted: true},
+		{name: "publicly reachable", serving: func(n *Node) { n.natProfile.Store(nat.Profile{PublicReachable: true}) }, held: []string{"203.0.113.1:4001", "203.0.113.2:4001"}, from: "203.0.113.3:4001", admitted: true},
 		{name: "lan", held: []string{"192.168.1.10:4001", "192.168.1.11:4001"}, from: "192.168.1.12:4001", admitted: true},
 		{name: "anchor held", held: []string{"203.0.113.1:4001", "203.0.113.2:4001"}, anchor: true, from: "203.0.113.3:4001", admitted: true},
 		{name: "ipv6 /48", held: []string{"[2001:db8:1:1::1]:4001", "[2001:db8:1:2::1]:4001"}, from: "[2001:db8:1:3::1]:4001"},
@@ -128,6 +133,9 @@ func TestInboundBeyondTheSubnetLimitIsRefused(t *testing.T) {
 				t.Fatal(err)
 			}
 			node.started = true
+			if tc.serving != nil {
+				tc.serving(node)
+			}
 			for i, addr := range tc.held {
 				id := fmt.Sprintf("held-%d", i)
 				node.peers[id] = &peerConn{id: id, addr: addr, session: newRecordedSession(t).session}
@@ -142,6 +150,34 @@ func TestInboundBeyondTheSubnetLimitIsRefused(t *testing.T) {
 				t.Fatalf("an existing session was torn down: %d of %d left", len(node.peers), len(tc.held))
 			}
 		})
+	}
+}
+
+// A datagram session past the limit is refused before the node answers it:
+// a datagram carrier cannot signal the refusal, so the dialer would take the
+// answer as a live peer and register a session nobody reads.
+func TestADatagramSessionPastTheSubnetLimitIsRefusedUnanswered(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Trackers = nil
+	node, err := NewNode("subnet-datagram", nil, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node.started = true
+	for i, addr := range []string{"203.0.113.1:4001", "203.0.113.2:4001"} {
+		id := fmt.Sprintf("held-%d", i)
+		node.peers[id] = &peerConn{id: id, addr: addr, session: newRecordedSession(t).session}
+	}
+	remote := net.UDPAddrFromAddrPort(netip.MustParseAddrPort("203.0.113.3:4001"))
+	session := newRecordedSessionAt(t, [32]byte{7}, [32]byte{7}, remote)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+
+	if err := node.confirmAndRegisterUDPPeer(ctx, session.session, false, originInboundUDP); err == nil {
+		t.Fatal("a datagram session past the subnet limit registered")
+	}
+	if writes := session.writeCount(); writes != 0 {
+		t.Fatalf("the node answered a session it refuses with %d packets", writes)
 	}
 }
 
