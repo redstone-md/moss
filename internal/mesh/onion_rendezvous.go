@@ -46,15 +46,17 @@ var ErrOnionAddressInvalid = errors.New("onion rendezvous address is malformed")
 
 // OnionRendezvousOptions chooses the relay a rendezvous waits at. Avoid is
 // the other end's rendezvous address: its relay is never chosen, so no relay
-// holds both ends' sessions, nor any relay of its subnet, nor with
-// DistinctOperators any relay of its operator.
+// holds both ends' sessions, nor any relay of its subnet when this node
+// knows its address (see routeSpread), nor with DistinctOperators any relay
+// of its operator.
 type OnionRendezvousOptions struct {
 	Avoid             string
 	DistinctOperators bool
 	// FastIssuer is the issuer key id of the tokens the caller holds: the
-	// rendezvous then waits at a relay that advertises it redeems them,
-	// drawn at random among those, so a paid route can end there. Without
-	// it, fast relays get no preference.
+	// rendezvous then tries relays that advertise they redeem them first,
+	// in random order, so a paid route can end there; when those fail it
+	// may wait at another (onionRendezvousAttempts bounds the tries).
+	// Without it, fast relays get no preference.
 	FastIssuer []byte
 }
 

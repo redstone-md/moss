@@ -251,6 +251,32 @@ func TestWithoutAKnownAnchorEachPassProbesOneUncontactedPeer(t *testing.T) {
 	}
 }
 
+// Repairs that fill a pass's batch leave no room for a probe: the probe
+// candidate is not spent, and a later pass with room probes it.
+func TestRepairsFillingTheBatchLeaveTheProbeForALaterPass(t *testing.T) {
+	node := anchorDeficitFixture(t)
+	for id, info := range node.knownPeers {
+		info.relayCapable = false
+		node.knownPeers[id] = info
+	}
+	relays := []string{"relay-0", "relay-1"}
+	for i, id := range relays {
+		node.knownPeers[id] = knownPeer{id: id, addr: fmt.Sprintf("203.0.%d.1:4001", 240+i), verified: true, relayCapable: true}
+	}
+
+	first := node.discoveredPeerTargets()
+	if len(first) != len(relays) || first[0].peerID == "candidate" || first[1].peerID == "candidate" {
+		t.Fatalf("the relay repairs did not fill the batch: %v", first)
+	}
+	for _, id := range relays {
+		node.peers[id] = &peerConn{id: id, addr: node.knownPeers[id].addr, outbound: true}
+	}
+	node.probedAt = time.Time{}
+	if second := node.discoveredPeerTargets(); len(second) != 1 || second[0].peerID != "candidate" {
+		t.Fatalf("the pass after the repairs did not probe the candidate they crowded out: %v", second)
+	}
+}
+
 func TestExplorationHoldsAtMostEightProbes(t *testing.T) {
 	node := anchorDeficitFixture(t)
 	for i := range probeLimit {

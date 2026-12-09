@@ -159,6 +159,7 @@ func TestInboundBeyondTheSubnetLimitIsRefused(t *testing.T) {
 		{name: "publicly reachable", setup: func(n *Node) { n.natProfile.Store(nat.Profile{PublicReachable: true}) }, held: heldSubnetAddrs, from: "203.0.113.3:4001", admitted: true},
 		{name: "lan", held: []string{"192.168.1.10:4001", "192.168.1.11:4001"}, from: "192.168.1.12:4001", admitted: true},
 		{name: "anchor held", anchor: true, held: heldSubnetAddrs, from: "203.0.113.3:4001", admitted: true},
+		{name: "explicit target held", setup: func(n *Node) { n.explicitTargets["held-0"] = &explicitTarget{} }, held: heldSubnetAddrs, from: "203.0.113.3:4001", admitted: true},
 		{name: "ipv6 /48", held: []string{"[2001:db8:1:1::1]:4001", "[2001:db8:1:2::1]:4001"}, from: "[2001:db8:1:3::1]:4001"},
 	}
 	for _, tc := range cases {

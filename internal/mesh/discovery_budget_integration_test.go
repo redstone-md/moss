@@ -123,7 +123,8 @@ func TestDiscoveryRelayFallbackStopsOnceWaitingBegins(t *testing.T) {
 // anchorClient is a fresh node that pins issuer's authority and has met
 // its neighbor goal through one plain neighbor of its own. The neighbor
 // never meets an anchor, so like a foreign node it passes on no onion
-// advert. The anchors and decoy are only addresses discovery handed it.
+// advert. The anchors and decoys are only addresses discovery handed it,
+// all at once, each later candidate ranking ahead of the ones before it.
 func anchorClient(t *testing.T, o *onionNet, issuer *fastIssuer, candidates ...*Node) *Node {
 	t.Helper()
 	neighbor := o.start(onionNodeSpec{})
@@ -138,9 +139,12 @@ func anchorClient(t *testing.T, o *onionNet, issuer *fastIssuer, candidates ...*
 	if relays := client.onion.directory.snapshot().relays(func(string, onionAdvert) bool { return false }); len(relays) != 0 {
 		t.Fatalf("the client's neighbor passed on relay adverts: %v", relays)
 	}
-	for _, candidate := range candidates {
-		injectKnownPeer(client, onionID(candidate), candidate.ListenPort())
+	now := time.Now()
+	client.mu.Lock()
+	for i, candidate := range candidates {
+		client.knownPeers[onionID(candidate)] = loopbackKnownPeer(onionID(candidate), candidate.ListenPort(), now.Add(time.Duration(i)*time.Millisecond))
 	}
+	client.mu.Unlock()
 	return client
 }
 
@@ -198,12 +202,11 @@ func TestFreshClientsReachTwoAnchorsAndCallThroughThem(t *testing.T) {
 func TestExplorationOutlastsPeersThatAcceptAndStay(t *testing.T) {
 	issuer := newFastIssuer(t)
 	o := newOnionNet(t)
-	anchor := o.start(issuer.relaySpec(t, issuer.certified))
-	client := anchorClient(t, o, issuer, anchor)
-	// Learned after the anchor, the decoys rank ahead of it.
-	for range 9 {
-		decoy := o.start(onionNodeSpec{})
-		injectKnownPeer(client, onionID(decoy), decoy.ListenPort())
+	candidates := []*Node{o.start(issuer.relaySpec(t, issuer.certified))}
+	// Learned with the anchor but after it, the decoys rank ahead of it.
+	for range probeLimit + 1 {
+		candidates = append(candidates, o.start(onionNodeSpec{}))
 	}
-	waitForAnchors(t, client, 90*time.Second, anchor)
+	client := anchorClient(t, o, issuer, candidates...)
+	waitForAnchors(t, client, 90*time.Second, candidates[0])
 }

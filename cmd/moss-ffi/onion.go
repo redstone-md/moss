@@ -72,8 +72,8 @@ func Moss_OpenOnionRendezvous(handle C.MossHandle, avoid *C.char, distinctOperat
 
 // Moss_OpenOnionFastRendezvous is Moss_OpenOnionRendezvous for a caller
 // holding tokens of the issuer fastIssuer (hex of its 32-byte key id): it
-// waits at a relay that advertises it redeems them when one is known, so a
-// route paid with them can end there.
+// tries relays that advertise they redeem them first, so a route paid with
+// them can end there; when those fail it may wait at another.
 //
 //export Moss_OpenOnionFastRendezvous
 func Moss_OpenOnionFastRendezvous(handle C.MossHandle, avoid *C.char, distinctOperators C.int32_t, fastIssuer *C.char, timeoutMS C.int32_t) *C.char {

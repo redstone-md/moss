@@ -65,8 +65,10 @@ resolved them must keep resolving them.
   `ConnectToPeer` targets, the relays a node reaches for its own onion
   routes and rendezvous, and dials to static peers or by `Connect` are not
   limited, and no session is closed. No two relays of an onion route
-  or rendezvous share a subnet; when no such set exists the route fails
-  with `ErrOnionNoRoute`, saying it needs relays from distinct subnets.
+  or rendezvous share a subnet, judged by the addresses the node knows
+  them at (a relay known only by its advert is unconstrained); when no
+  such set exists the route fails with `ErrOnionNoRoute`, saying it needs
+  relays from distinct subnets.
 - **A host can retire a silent rendezvous relay.** An end keeps waiting at
   its guard relay, so a call that went silent used to be rebuilt at the
   same relay. `RetireOnionRendezvous` (FFI `Moss_RetireOnionRendezvous`)
