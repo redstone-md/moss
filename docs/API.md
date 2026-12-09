@@ -1183,12 +1183,12 @@ Notes:
 - `max_peers_per_subnet` (default 2; Go `Config.MaxPeersPerSubnet`) caps the
   neighbors in one /24 (IPv4) or /48 (IPv6). Automatic discovery dials no
   more into a subnet that holds them, sessions and dials in flight
-  together, and a node that serves no one refuses unsolicited inbound
+  together, and a node that serves no one refuses inbound and hole punched
   sessions past it; a node that consents to onion relaying, is a supernode
   or is publicly reachable accepts them. Private, loopback and
-  carrier-grade NAT addresses, anchors, static peers, `ConnectToPeer`
-  targets and the application's own dials are not limited, and no existing
-  session is closed. See [Known Limitations](KNOWN_LIMITATIONS.md).
+  carrier-grade NAT addresses, anchors, `ConnectToPeer` targets and dials
+  to static peers or by `Connect` are not limited, and no existing session
+  is closed. See [Known Limitations](KNOWN_LIMITATIONS.md).
 - `onion_relay` (Go `Config.OnionRelay`) is the owner's consent to relay
   other people's onion traffic, off when omitted; see
   [Onion Routes](#onion-routes)

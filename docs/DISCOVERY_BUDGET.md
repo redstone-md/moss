@@ -16,12 +16,13 @@ Each pass spreads its dials: one per host, and none into a /24 (IPv4) or /48
 (IPv6) that already holds `max_peers_per_subnet` (2 by default) sessions and
 dials in flight, so an address block one party rents cannot fill the goal.
 Repairs, probes, tracker seeds and kicks and relay upgrades take the same
-spread. Anchors, static peers and `ConnectToPeer` targets are spared the
-subnet limit, and private, loopback and carrier-grade NAT addresses belong
-to no subnet. A node that serves no one (no onion relay consent, no active
-supernode role, not publicly reachable) also refuses a new unsolicited
-inbound session past the limit; no existing session is closed. The rule and
-its exemptions are stated once in `internal/mesh/node_subnet_limit.go`.
+spread. Anchors, static peer seeds and `ConnectToPeer` targets are spared
+the subnet limit, and private, loopback and carrier-grade NAT addresses
+belong to no subnet. A node that serves no one (no onion relay consent, no
+active supernode role, not publicly reachable) also refuses a new inbound
+or hole punched session past the limit; no existing session is closed. The
+rule and its exemptions are stated once in
+`internal/mesh/node_subnet_limit.go`.
 
 Beyond the goal, discovery keeps repair quotas: a few direct sessions with a
 kind of neighbor, whatever the neighbor count. The relay quota keeps two

@@ -39,12 +39,11 @@ This document exists to keep repository claims aligned with current runtime beha
   /48. The limit counts sessions, not people: peers behind one ISP NAT or
   one carrier's /24 share it. Discovery, tracker seed and kick dials and
   relay upgrades dial no more into a full subnet. A node that serves no one
-  refuses an unsolicited inbound session past it, a contact's inbound dial
-  included unless the application asked for that contact
-  (`ConnectToPeer`). Static peers, anchors, explicit targets and the dials
-  the application makes itself are not limited. A node that consents to
-  onion relaying, is a supernode or is publicly reachable accepts any
-  number.
+  refuses an inbound or hole punched session past it, a contact's included
+  unless the application asked for that contact (`ConnectToPeer`). Anchors,
+  explicit targets and dials to static peers or by `Connect` are not
+  limited. A node that consents to onion relaying, is a supernode or is
+  publicly reachable accepts any number.
 - Relayed sessions show no address of their own and are not counted: only
   the cap on relayed peers bounds them.
 - It raises the cost of crowding a node's neighborhood; it does not stop a
