@@ -2,6 +2,7 @@ package mesh
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -157,5 +158,22 @@ func TestAnchorExplorationKeepsAStaticSeedsHostSlot(t *testing.T) {
 	node.trackerSeeds["203.0.113.250:4000"] = time.Now()
 	if targets := node.bootstrapSeedTargets(); len(targets) != 1 || targets[0] != discoveryCandidateAddr {
 		t.Fatalf("exploration displaced the configured static seed: %v", targets)
+	}
+}
+
+func TestAnchorExplorationStopsEightSessionsPastTheGoal(t *testing.T) {
+	node := anchorBudgetFixture(t)
+	for i := range 8 {
+		id := fmt.Sprintf("explored-%d", i)
+		node.peers[id] = &peerConn{id: id, addr: fmt.Sprintf("192.0.2.%d:4001", i+1), outbound: true}
+	}
+	for _, path := range []string{"known", "tracker_kick", "tracker_seed"} {
+		if got := automaticDiscoveryCount(node, path); got != 0 {
+			t.Fatalf("%s explored %d more peers eight sessions past the goal", path, got)
+		}
+	}
+	delete(node.peers, "explored-0")
+	if targets := node.discoveredPeerTargets(); len(targets) != 1 {
+		t.Fatalf("exploration did not resume below the cap: %v", targets)
 	}
 }

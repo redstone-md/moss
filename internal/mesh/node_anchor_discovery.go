@@ -18,6 +18,11 @@ import "time"
 // candidate per dial pass the node has never held a session with.
 const anchorQuota = 2
 
+// anchorExploreHeadroom bounds exploration to this many sessions past the
+// neighbour goal, so a node whose anchors are unreachable stops growing
+// there. Sessions past it are kept; exploration resumes below it.
+const anchorExploreHeadroom = 8
+
 // anchorExploreSpacing spaces exploration dials. The known-peer and seed
 // passes of one dial phase run within it, so the phase explores once; a
 // tracker kick may add one between phases.
@@ -83,10 +88,17 @@ func (n *Node) anchorExploredLocked(key string) bool {
 	return seen
 }
 
+// anchorExplorationOpenLocked reports whether an exploration dial may
+// start now: none started within anchorExploreSpacing, and the node is
+// under its exploration headroom.
+func (n *Node) anchorExplorationOpenLocked(now time.Time) bool {
+	return now.Sub(n.anchorExploredAt) >= anchorExploreSpacing && len(n.peers) < n.discoveryNeighborGoal()+anchorExploreHeadroom
+}
+
 // takeAnchorExplorationLocked spends the exploration dial of this pass and
 // reports whether one was left.
 func (n *Node) takeAnchorExplorationLocked(now time.Time) bool {
-	if now.Sub(n.anchorExploredAt) < anchorExploreSpacing {
+	if !n.anchorExplorationOpenLocked(now) {
 		return false
 	}
 	n.anchorExploredAt = now
@@ -127,11 +139,11 @@ func (n *Node) selectAnchorTargetsLocked(candidates []discoveredPeerTarget) (pic
 // exploreAddrsLocked reports whether an address pass, which knows no peer
 // ids, may add an exploration dial beyond its ordinary slots: the anchor
 // deficit stands, the directory names no anchor the known-peer pass could
-// dial now, the pass has a free slot and no exploration dial started within
-// anchorExploreSpacing. The pass spends it with takeAnchorExplorationLocked
-// on an address anchorExploredLocked does not hold.
+// dial now, the pass has a free slot and exploration is open. The pass
+// spends it with takeAnchorExplorationLocked on an address
+// anchorExploredLocked does not hold.
 func (n *Node) exploreAddrsLocked(ordinary int, now time.Time) bool {
-	if now.Sub(n.anchorExploredAt) < anchorExploreSpacing || ordinary >= n.discoveryBatchLimitLocked() || n.discoveryAnchorBudgetLocked() == 0 {
+	if !n.anchorExplorationOpenLocked(now) || ordinary >= n.discoveryBatchLimitLocked() || n.discoveryAnchorBudgetLocked() == 0 {
 		return false
 	}
 	cooldown := n.discoveryDialCooldown()

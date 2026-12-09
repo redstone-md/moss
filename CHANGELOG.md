@@ -49,7 +49,7 @@ resolved them must keep resolving them.
   connect, never by address. Until it holds sessions with two, discovery
   dials the anchors it knows an address for beyond the neighbour goal, or,
   knowing none, one candidate per dial pass it never held a session with,
-  so a rendezvous can open at a relay the node already reaches even when
+  at most eight sessions past the goal, so a rendezvous can open at a relay the node already reaches even when
   its first neighbours forward no adverts. Existing sessions are never
   closed. MeshInfo reports `anchor_peer_count`.
 
