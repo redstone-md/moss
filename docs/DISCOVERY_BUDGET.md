@@ -19,7 +19,8 @@ Repairs and probes take the same spread. Anchors and configured static peers
 are spared the subnet limit, and private, loopback and carrier-grade NAT
 addresses belong to no subnet. A node that serves no one (no onion relay
 consent, no active supernode role, not publicly reachable) also refuses a
-new inbound session past the limit; no existing session is closed.
+new unsolicited inbound session past the limit, though not one from a peer
+it is direct-connecting to; no existing session is closed.
 
 Beyond the goal, discovery keeps repair quotas: a few direct sessions with a
 kind of neighbor, whatever the neighbor count. The relay quota keeps two

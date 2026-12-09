@@ -99,8 +99,10 @@ func (s dialSpread) take(addr string, exempt bool) bool {
 // admitsLocked is the door a session passes before it takes a slot. An
 // allowlist admits only its peers: an empty one admits no one, and nil
 // keeps the open substrate; it gates registrations only, and DisallowPeer
-// tears down a live session. A node that serves no one admits a new inbound
-// neighbor only while its subnet holds fewer than the limit.
+// tears down a live session. A node that serves no one admits a new
+// unsolicited inbound neighbor only while its subnet holds fewer than the
+// limit; the session of a peer it is reaching for itself is solicited, as
+// its own dial would be.
 func (n *Node) admitsLocked(peerID, addr string, outbound bool) bool {
 	if n.allowlist != nil {
 		if _, ok := n.allowlist[peerID]; !ok {
@@ -108,7 +110,8 @@ func (n *Node) admitsLocked(peerID, addr string, outbound bool) bool {
 			return false
 		}
 	}
-	if peer := n.peers[peerID]; outbound || (peer != nil && !peer.relayed) || n.servesOthersLocked() || n.isAnchor(peerID) {
+	solicited := outbound || n.directIntents[peerID] > 0
+	if peer := n.peers[peerID]; solicited || (peer != nil && !peer.relayed) || n.servesOthersLocked() || n.isAnchor(peerID) {
 		return true
 	}
 	if !n.subnetSessionsLocked().admits(subnetOf(dialHost(addr))) {
@@ -124,4 +127,22 @@ func (n *Node) admitsLocked(peerID, addr string, outbound bool) bool {
 // such a node in numbers, many from one carrier's subnet.
 func (n *Node) servesOthersLocked() bool {
 	return n.supernodeActive || n.natProfile.Load().(nat.Profile).PublicReachable || (n.onion != nil && n.onion.relayConfig().Enabled)
+}
+
+// intendDirect notes a direct connect this node runs to peerID until the
+// returned release is called.
+func (n *Node) intendDirect(peerID string) (release func()) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.directIntents == nil {
+		n.directIntents = make(map[string]int)
+	}
+	n.directIntents[peerID]++
+	return func() {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		if n.directIntents[peerID]--; n.directIntents[peerID] <= 0 {
+			delete(n.directIntents, peerID)
+		}
+	}
 }

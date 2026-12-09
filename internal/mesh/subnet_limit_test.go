@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
 	"net/netip"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -150,6 +152,41 @@ func TestInboundBeyondTheSubnetLimitIsRefused(t *testing.T) {
 				t.Fatalf("an existing session was torn down: %d of %d left", len(node.peers), len(tc.held))
 			}
 		})
+	}
+}
+
+// An inbound session from a peer this node is reaching for itself is
+// admitted past the limit, as its own dial would be: the peer's dial won
+// the race.
+func TestInboundFromAPeerThisNodeIsReachingForPassesTheSubnetLimit(t *testing.T) {
+	node, err := NewNode("subnet-intent", nil, isolatedTestConfig("subnet-intent-"+t.Name()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	node.started = true
+	for i, addr := range []string{"203.0.113.1:4001", "203.0.113.2:4001"} {
+		id := fmt.Sprintf("held-%d", i)
+		node.peers[id] = &peerConn{id: id, addr: addr, session: newRecordedSession(t).session}
+	}
+	remote := [32]byte{7}
+	peerID := hex.EncodeToString(remote[:])
+	reached := make(chan bool, 1)
+	go func() { reached <- node.tryDirectConnect(peerID, 5*time.Second) }()
+	for waiting := false; !waiting; {
+		node.mu.RLock()
+		waiting = node.directWaits[peerID] != nil
+		node.mu.RUnlock()
+		runtime.Gosched()
+	}
+
+	if !inboundAt(t, node, 7, "203.0.113.3:4001") {
+		t.Fatal("the inbound session of a peer this node is reaching for was refused")
+	}
+	if !<-reached {
+		t.Fatal("the direct connect did not see the admitted session")
+	}
+	if inboundAt(t, node, 8, "203.0.113.4:4001") {
+		t.Fatal("an unsolicited inbound session past the limit was admitted")
 	}
 }
 

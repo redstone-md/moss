@@ -189,6 +189,9 @@ type Node struct {
 	// attempt is in flight no path may start another at the same machine —
 	// not even after a sibling record's success clears the host backoff.
 	hostDialInFlight map[string]int
+	// directIntents counts the direct connects this node runs per peer; an
+	// inbound session of such a peer is solicited (see admitsLocked).
+	directIntents map[string]int
 	// bootstrapDialFailures grows the retry interval of a single seed addr
 	// past the flat HandshakeTimeout cooldown. See node_dial_budget.go.
 	bootstrapDialFailures map[string]int

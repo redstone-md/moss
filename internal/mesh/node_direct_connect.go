@@ -66,6 +66,7 @@ func (n *Node) tryDirectContext(ctx context.Context, targetPeerID string, timeou
 	if ctx.Err() != nil {
 		return false
 	}
+	defer n.intendDirect(targetPeerID)()
 	deadline := time.Now().Add(timeout)
 	n.mu.RLock()
 	targetInfo, ok := n.knownPeers[targetPeerID]
