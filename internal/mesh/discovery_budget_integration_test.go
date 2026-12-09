@@ -186,10 +186,10 @@ func TestFreshClientsReachTwoAnchorsAndCallThroughThem(t *testing.T) {
 	toCallee, toCaller := sinkPackets(callee), sinkPackets(caller)
 	r := rendezvousNet{caller: caller, callee: callee}
 	callerAddress, calleeAddress := r.call(t, 2, false)
-	if err := caller.SendOnion(mailboxOf(t, calleeAddress), []byte("ring")); err != nil {
+	if err := caller.SendOnion(addressOf(t, calleeAddress).mailbox, []byte("ring")); err != nil {
 		t.Fatalf("caller SendOnion: %v", err)
 	}
-	if err := callee.SendOnion(mailboxOf(t, callerAddress), []byte("pick up")); err != nil {
+	if err := callee.SendOnion(addressOf(t, callerAddress).mailbox, []byte("pick up")); err != nil {
 		t.Fatalf("callee SendOnion: %v", err)
 	}
 	toCallee.waitFor(t, 1)

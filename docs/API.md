@@ -516,7 +516,7 @@ introduction point:
    with. The mailbox has a fresh Ed25519 id and a fresh onion key, used for
    nothing else, so no peer table, overlay record or onion advert names
    them. The relay is the one its last rendezvous used, while it still
-   qualifies.
+   qualifies and was not retired.
 2. The ends swap the addresses over a channel of their own.
 3. Each end opens a route from its rendezvous to the other's: through its
    own relay, an optional middle relay, and the other end's relay, whose
@@ -534,6 +534,7 @@ its mailbox key.
 char*   Moss_OpenOnionRendezvous(MossHandle handle, const char* avoid,
                                  int32_t distinct_operators, int32_t timeout_ms);
 int32_t Moss_CloseOnionRendezvous(MossHandle handle, const char* address);
+int32_t Moss_RetireOnionRendezvous(MossHandle handle, const char* address);
 int32_t Moss_OpenOnionRendezvousRoute(MossHandle handle, const char* local,
                                       const char* remote, int32_t hops,
                                       int32_t distinct_operators,
@@ -559,6 +560,17 @@ address: `Moss_SendOnion`, `Moss_OnionRouteRelays`,
 under it. The payload limit is one byte below a route to a node id.
 `Moss_CloseOnionRendezvous` forgets a mailbox; its relay drops the entry
 with the session.
+
+`Moss_RetireOnionRendezvous` is for a call that went silent: it closes a
+rendezvous this node opened and retires its relay, which stops being the
+relay later rendezvous return to and goes last for ten minutes, so the
+rebuilt call meets at another relay when one is known. It returns
+`MOSS_OK`, `MOSS_ERR_CONFIG_INVALID` for a `NULL` or malformed address, or
+`MOSS_ERR_ONION_NO_ROUTE` for an address this node does not hold, which
+retires nothing. A node holds at most 16 retired relays; past that the
+retirement that ends soonest is dropped. Retiring never stops a rendezvous
+from opening: with every relay retired, `Moss_OpenOnionRendezvous` waits
+at the one whose retirement ends soonest and does not make it the guard.
 
 `distinct_operators` is `0` or `1`; any other value, a malformed
 `fast_issuer` or `tokens` (below) is refused with `MOSS_ERR_CONFIG_INVALID`,
@@ -659,7 +671,8 @@ The Go API is `OpenOnionRoute(peerID, OnionRouteOptions{Hops, Relays,
 DistinctOperators}, timeout)` (with `DistinctOperators`, named or picked,
 no two relays and the target share an operator; no two relays ever share a
 subnet), `OpenOnionRendezvous`,
-`OpenOnionRendezvousRoute`, `CloseOnionRendezvous`, `SendOnion`,
+`OpenOnionRendezvousRoute`, `CloseOnionRendezvous`,
+`RetireOnionRendezvous`, `SendOnion`,
 `CloseOnionRoute`, `OnionRouteRelays`, `SetOnionRelay`,
 `OnionRelay`, `Config.OnionRelay` and `Config.OnionFastAuthority`; failures are `*OnionHopError` (with
 `Hop`, `Relays` and `Reason`), `ErrOnionNoRoute`, `ErrOnionTimeout`,

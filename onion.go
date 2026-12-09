@@ -130,6 +130,18 @@ func (n *Node) CloseOnionRendezvous(address string) {
 	n.inner.CloseOnionRendezvous(address)
 }
 
+// RetireOnionRendezvous closes the rendezvous this node opened at address
+// and retires its relay for a retirement window: it stops being the relay
+// this node's rendezvous return to and goes last among those they wait at.
+// A host calls it when a call through that rendezvous went silent, so the
+// call reopens at another relay when one is known. An address this node
+// does not hold is refused with ErrOnionNoRoute and changes nothing.
+// Retiring never stops a rendezvous from opening: with every relay retired
+// it waits at the one whose retirement ends soonest.
+func (n *Node) RetireOnionRendezvous(address string) error {
+	return n.inner.RetireOnionRendezvous(address)
+}
+
 // OpenOnionRendezvousRoute builds and confirms a route from this node's
 // rendezvous at local to the other end's at remote: through local's relay,
 // an optional middle relay, and remote's relay. The route is kept under

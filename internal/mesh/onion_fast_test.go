@@ -150,7 +150,7 @@ func TestAFastRelayTakesATokenOnceAndRefusesItsReplay(t *testing.T) {
 	if err := f.callerRoute(tokens); err != nil {
 		t.Fatalf("a route paying fresh tokens did not open: %v", err)
 	}
-	if err := f.caller.SendOnion(mailboxOf(t, f.calleeAddress), []byte("fast hello")); err != nil {
+	if err := f.caller.SendOnion(addressOf(t, f.calleeAddress).mailbox, []byte("fast hello")); err != nil {
 		t.Fatalf("SendOnion over the tokened route: %v", err)
 	}
 	toCallee.waitFor(t, 1)
@@ -218,7 +218,7 @@ func sendAtFullVideoRate(t *testing.T, f fastNet, span time.Duration) (int, erro
 	t.Helper()
 	tick := time.NewTicker(time.Second / fullVideoPacketsPerSecond)
 	defer tick.Stop()
-	route, payload := mailboxOf(t, f.calleeAddress), make([]byte, 1200)
+	route, payload := addressOf(t, f.calleeAddress).mailbox, make([]byte, 1200)
 	sent := 0
 	for end := time.Now().Add(span); time.Now().Before(end); <-tick.C {
 		if err := f.caller.SendOnion(route, payload); err != nil {

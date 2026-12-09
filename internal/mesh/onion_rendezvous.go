@@ -180,6 +180,7 @@ func (n *Node) CloseOnionRendezvous(address string) {
 // sticky guard, then the rest as consentingRelays orders them. With
 // fastIssuer, relays that advertise they redeem its tokens come first,
 // shuffled among themselves; a relay's fast claim changes nothing else.
+// Relays this node retired go last whatever else they are.
 func (n *Node) rendezvousRelays(avoid *rendezvousAddress, distinct bool, fastIssuer []byte) []string {
 	directory := n.onion.directory.snapshot()
 	spread := n.newRouteSpread(directory, distinct)
@@ -192,13 +193,13 @@ func (n *Node) rendezvousRelays(avoid *rendezvousAddress, distinct bool, fastIss
 	if guard := n.onion.rendezvous.currentGuard(); slices.Contains(ordered, guard) {
 		ordered = slices.Concat([]string{guard}, slices.DeleteFunc(ordered, func(id string) bool { return id == guard }))
 	}
-	if fastIssuer == nil {
-		return ordered
+	if fastIssuer != nil {
+		isFast := func(id string) bool { return directory[id].fastFor(fastIssuer) }
+		fast := slices.DeleteFunc(slices.Clone(ordered), func(id string) bool { return !isFast(id) })
+		shuffleIDs(fast)
+		ordered = slices.Concat(fast, slices.DeleteFunc(ordered, isFast))
 	}
-	isFast := func(id string) bool { return directory[id].fastFor(fastIssuer) }
-	fast := slices.DeleteFunc(slices.Clone(ordered), func(id string) bool { return !isFast(id) })
-	shuffleIDs(fast)
-	return slices.Concat(fast, slices.DeleteFunc(ordered, isFast))
+	return n.onion.rendezvous.demoteRetired(ordered)
 }
 
 // registerMailbox asks rendezvous's relay to hold its mailbox and waits for
@@ -278,25 +279,35 @@ func (n *Node) mailboxOwner(mailbox string) *peerConn {
 }
 
 // rendezvousEnds is what this node holds as an end of rendezvous: its
-// mailboxes by id, the guard relay the last one waited at, and the answers
-// its registrations wait for. It has its own lock.
+// mailboxes by id, the guard relay the last one waited at, the relays it
+// retired, oldest first, and the answers its registrations wait for. now
+// is the clock retirements run on. It has its own lock.
 type rendezvousEnds struct {
-	mu    sync.Mutex
-	held  map[string]*onionRendezvous
-	guard string
-	acks  map[string]chan byte
+	mu      sync.Mutex
+	held    map[string]*onionRendezvous
+	guard   string
+	retired []relayRetirement
+	now     func() time.Time
+	acks    map[string]chan byte
 }
 
 func newRendezvousEnds() *rendezvousEnds {
-	return &rendezvousEnds{held: make(map[string]*onionRendezvous), acks: make(map[string]chan byte)}
+	return &rendezvousEnds{
+		held: make(map[string]*onionRendezvous),
+		now:  time.Now,
+		acks: make(map[string]chan byte),
+	}
 }
 
-// keep holds rendezvous and makes its relay the guard.
+// keep holds rendezvous and makes its relay the guard, unless the relay was
+// retired while the rendezvous was being opened.
 func (e *rendezvousEnds) keep(rendezvous *onionRendezvous) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.held[rendezvous.address.mailbox] = rendezvous
-	e.guard = rendezvous.address.relay
+	if _, retired := e.retiredUntilLocked(rendezvous.address.relay); !retired {
+		e.guard = rendezvous.address.relay
+	}
 }
 
 func (e *rendezvousEnds) drop(mailbox string) {

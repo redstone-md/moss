@@ -57,13 +57,13 @@ func (r rendezvousNet) call(t *testing.T, hops int, distinct bool) (callerAddres
 	return callerAddress, calleeAddress
 }
 
-func mailboxOf(t *testing.T, address string) string {
+func addressOf(t *testing.T, address string) rendezvousAddress {
 	t.Helper()
 	parsed, err := parseRendezvousAddress(address)
 	if err != nil {
 		t.Fatalf("address %q: %v", address, err)
 	}
-	return parsed.mailbox
+	return parsed
 }
 
 func TestRendezvousCarriesPacketsBothWaysUnderMailboxIDs(t *testing.T) {
@@ -71,19 +71,19 @@ func TestRendezvousCarriesPacketsBothWaysUnderMailboxIDs(t *testing.T) {
 	toCallee, toCaller := sinkPackets(r.callee), sinkPackets(r.caller)
 	callerAddress, calleeAddress := r.call(t, 2, false)
 
-	if err := r.caller.SendOnion(mailboxOf(t, calleeAddress), []byte("hello callee")); err != nil {
+	if err := r.caller.SendOnion(addressOf(t, calleeAddress).mailbox, []byte("hello callee")); err != nil {
 		t.Fatalf("caller SendOnion: %v", err)
 	}
-	if err := r.callee.SendOnion(mailboxOf(t, callerAddress), []byte("hello caller")); err != nil {
+	if err := r.callee.SendOnion(addressOf(t, callerAddress).mailbox, []byte("hello caller")); err != nil {
 		t.Fatalf("callee SendOnion: %v", err)
 	}
 	toCallee.waitFor(t, 1)
 	toCaller.waitFor(t, 1)
 
-	if string(toCallee.got[0]) != "hello callee" || toCallee.senders[0] != mailboxOf(t, callerAddress) {
+	if string(toCallee.got[0]) != "hello callee" || toCallee.senders[0] != addressOf(t, callerAddress).mailbox {
 		t.Fatalf("callee got %q from %s", toCallee.got[0], toCallee.senders[0])
 	}
-	if string(toCaller.got[0]) != "hello caller" || toCaller.senders[0] != mailboxOf(t, calleeAddress) {
+	if string(toCaller.got[0]) != "hello caller" || toCaller.senders[0] != addressOf(t, calleeAddress).mailbox {
 		t.Fatalf("caller got %q from %s", toCaller.got[0], toCaller.senders[0])
 	}
 	assertNoSession(t, r.caller, r.callee)
@@ -94,10 +94,10 @@ func TestNothingAnEndLearnsLocatesTheOtherEnd(t *testing.T) {
 	r := newRendezvousNet(t)
 	toCallee, toCaller := sinkPackets(r.callee), sinkPackets(r.caller)
 	callerAddress, calleeAddress := r.call(t, 2, false)
-	if err := r.caller.SendOnion(mailboxOf(t, calleeAddress), []byte("ring")); err != nil {
+	if err := r.caller.SendOnion(addressOf(t, calleeAddress).mailbox, []byte("ring")); err != nil {
 		t.Fatalf("caller SendOnion: %v", err)
 	}
-	if err := r.callee.SendOnion(mailboxOf(t, callerAddress), []byte("pick up")); err != nil {
+	if err := r.callee.SendOnion(addressOf(t, callerAddress).mailbox, []byte("pick up")); err != nil {
 		t.Fatalf("callee SendOnion: %v", err)
 	}
 	toCallee.waitFor(t, 1)
@@ -164,7 +164,7 @@ func TestNoRelayOfARendezvousRouteSeesBothEnds(t *testing.T) {
 			seen := tapOnionNodes(r.callerRelay, r.middle, r.calleeRelay)
 			sink := sinkPackets(r.callee)
 			_, calleeAddress := r.call(t, hops, false)
-			if err := r.caller.SendOnion(mailboxOf(t, calleeAddress), []byte("secret")); err != nil {
+			if err := r.caller.SendOnion(addressOf(t, calleeAddress).mailbox, []byte("secret")); err != nil {
 				t.Fatalf("SendOnion: %v", err)
 			}
 			sink.waitFor(t, 1)
@@ -189,7 +189,7 @@ func TestMaximumModeRoutesThroughThreeOperators(t *testing.T) {
 	r := newRendezvousNet(t)
 	_, calleeAddress := r.call(t, 3, true)
 
-	relays, ok := r.caller.OnionRouteRelays(mailboxOf(t, calleeAddress))
+	relays, ok := r.caller.OnionRouteRelays(addressOf(t, calleeAddress).mailbox)
 	if !ok || len(relays) != 3 {
 		t.Fatalf("route relays %v", relays)
 	}
