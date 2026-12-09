@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/hex"
+	"net"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -156,4 +158,70 @@ func TestFFIOnionCallsRefuseMalformedInputWithAReason(t *testing.T) {
 			t.Fatalf("call %d with bad %s left Moss_LastError %q", i, c.reason, lastError)
 		}
 	}
+}
+
+// A host retires the rendezvous of a call that went silent; a NULL, foreign
+// or malformed address retires nothing. With its only relay retired the
+// node still opens a rendezvous there.
+func TestFFIRetiringARendezvousNeverLeavesTheNodeWithoutARelay(t *testing.T) {
+	cfg := mesh.DefaultConfig()
+	cfg.MasqConfig = mesh.MasqConfig{}
+	cfg.NetworkID, cfg.Trackers = "moss-ffi-test-onion", nil
+	cfg.DHTEnabled, cfg.LANDiscoveryEnabled = false, false
+	cfg.OnionRelay = mesh.OnionRelayConfig{Enabled: true}
+	relay, err := mesh.NewNode("ffi-onion-relay", nil, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := relay.Start(); code != mesh.MOSS_OK {
+		t.Fatalf("relay Start: %d", code)
+	}
+	t.Cleanup(func() { relay.Stop() })
+	static := net.JoinHostPort("127.0.0.1", strconv.Itoa(relay.ListenPort()))
+	handle := startFFIOnionNode(t, `{`+ffiOnionBase+`,"static_peers":["`+static+`"]}`)
+	address := openWhenRelayKnown(t, handle)
+	held := strings.Split(address, ".")
+	foreign := strings.Repeat("ab", 32) + "." + held[1] + "." + held[2]
+	malformed := "not an address"
+
+	refusals := []struct {
+		handle  int64
+		address *string
+		want    int32
+	}{
+		{-99, nil, mesh.MOSS_ERR_INVALID_HANDLE},
+		{handle, nil, mesh.MOSS_ERR_CONFIG_INVALID},
+		{handle, &malformed, mesh.MOSS_ERR_CONFIG_INVALID},
+		{handle, &foreign, mesh.MOSS_ERR_ONION_NO_ROUTE},
+		{-99, &address, mesh.MOSS_ERR_INVALID_HANDLE},
+	}
+	for i, r := range refusals {
+		if code := retireOnionRendezvous(r.handle, r.address); code != r.want {
+			t.Fatalf("refusal %d returned %d, want %d", i, code, r.want)
+		}
+	}
+	if code := retireOnionRendezvous(handle, &address); code != mesh.MOSS_OK {
+		t.Fatalf("after refusals the held rendezvous did not retire: %d: %s", code, registry[handle].LastError())
+	}
+	if code := retireOnionRendezvous(handle, &address); code != mesh.MOSS_ERR_ONION_NO_ROUTE {
+		t.Fatalf("retiring a rendezvous no longer held returned %d", code)
+	}
+	if _, code := openOnionRendezvous(handle, "", 0, nil, 5*time.Second); code != mesh.MOSS_OK {
+		t.Fatalf("opening with the only relay retired returned %d: %s", code, registry[handle].LastError())
+	}
+}
+
+// openWhenRelayKnown opens a rendezvous once the node has learned a relay,
+// failing the test after ten seconds.
+func openWhenRelayKnown(t *testing.T, handle int64) string {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if address, code := openOnionRendezvous(handle, "", 0, nil, 2*time.Second); code == mesh.MOSS_OK {
+			return address
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("no rendezvous opened: %s", registry[handle].LastError())
+	return ""
 }

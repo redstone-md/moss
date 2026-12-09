@@ -106,6 +106,7 @@ func TestBuildSharedLibrary(t *testing.T) {
 		"Moss_CloseOnionRoute",
 		"Moss_OpenOnionRendezvous",
 		"Moss_CloseOnionRendezvous",
+		"Moss_RetireOnionRendezvous",
 		"Moss_OpenOnionRendezvousRoute",
 		"Moss_OnionRouteRelays",
 	} {
