@@ -261,7 +261,7 @@ func TestRepairsFillingTheBatchLeaveTheProbeForALaterPass(t *testing.T) {
 	}
 	relays := []string{"relay-0", "relay-1"}
 	for i, id := range relays {
-		node.knownPeers[id] = knownPeer{id: id, addr: fmt.Sprintf("203.0.113.%d:4001", 240+i), verified: true, relayCapable: true}
+		node.knownPeers[id] = knownPeer{id: id, addr: fmt.Sprintf("203.0.%d.1:4001", 240+i), verified: true, relayCapable: true}
 	}
 
 	first := node.discoveredPeerTargets()
