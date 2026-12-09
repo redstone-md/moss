@@ -65,8 +65,10 @@ resolved them must keep resolving them.
   `ConnectToPeer` targets, the relays a node reaches for its own onion
   routes and rendezvous, and dials to static peers or by `Connect` are not
   limited, and no session is closed. No two relays of an onion route
-  or rendezvous share a subnet; when no such set exists the route fails
-  with `ErrOnionNoRoute`, saying it needs relays from distinct subnets.
+  or rendezvous share a subnet, judged by the addresses the node knows
+  them at (a relay known only by its advert is unconstrained); when no
+  such set exists the route fails with `ErrOnionNoRoute`, saying it needs
+  relays from distinct subnets.
 
 ### Changed
 - **Mailbox envelopes name their mailbox in its own field.** Mailbox

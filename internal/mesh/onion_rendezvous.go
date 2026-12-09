@@ -46,8 +46,9 @@ var ErrOnionAddressInvalid = errors.New("onion rendezvous address is malformed")
 
 // OnionRendezvousOptions chooses the relay a rendezvous waits at. Avoid is
 // the other end's rendezvous address: its relay is never chosen, so no relay
-// holds both ends' sessions, nor any relay of its subnet, nor with
-// DistinctOperators any relay of its operator.
+// holds both ends' sessions, nor any relay of its subnet when this node
+// knows its address (see routeSpread), nor with DistinctOperators any relay
+// of its operator.
 type OnionRendezvousOptions struct {
 	Avoid             string
 	DistinctOperators bool

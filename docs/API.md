@@ -543,15 +543,16 @@ int32_t Moss_OpenOnionRendezvousRoute(MossHandle handle, const char* local,
 `Moss_OpenOnionRendezvous` returns the address to hand over,
 `<mailbox>.<relay>.<key>` in hex, or `NULL` with `Moss_LastError` set; free
 it with `Moss_Free`. `avoid` is the other end's address when it already has
-one: its relay is never chosen, so no relay holds both ends' sessions, nor
-a relay of its subnet, and with `distinct_operators` set neither is a relay
-of the same operator.
+one: its relay is never chosen, so no relay holds both ends' sessions, nor,
+when this node knows that relay's address, a relay of its subnet, and with
+`distinct_operators` set neither is a relay of the same operator.
 
 `Moss_OpenOnionRendezvousRoute` builds and confirms the route from `local`
 (an address this node opened) to `remote` over `hops` relays in all (`0` for
-2, at most 3), all of distinct subnets, and of distinct operators when
-`distinct_operators` is `1`. It refuses (`MOSS_ERR_ONION_NO_ROUTE`) when
-both ends wait at one relay or in one subnet.
+2, at most 3), all of distinct subnets among those whose address this node
+knows, and of distinct operators when `distinct_operators` is `1`. It
+refuses (`MOSS_ERR_ONION_NO_ROUTE`) when both ends wait at one relay or, as
+far as it knows, in one subnet.
 The route is then known by `remote`'s mailbox id, the first field of its
 address: `Moss_SendOnion`, `Moss_OnionRouteRelays`,
 `Moss_CloseOnionRoute` and event 13 use it, and `remote`'s packets arrive
