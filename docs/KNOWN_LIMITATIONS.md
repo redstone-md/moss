@@ -144,11 +144,15 @@ seeing both ends. They are not a mixnet:
   traffic. Someone who watches the first and the last relay, or runs both,
   can match the two ends by timing and volume.
 - **Operators.** No two relays of a route are in one /24 (IPv4) or /48
-  (IPv6), judged by the address this node knows each relay at, so one party
-  renting an address block cannot hold both ends of a route. Adverts carry
-  no address: a relay this node knows only by advert, such as the other
-  end's rendezvous relay, or one at a private address, shares a subnet with
-  none, and a party with addresses in several subnets still gets both ends.
+  (IPv6), so one party renting an address block cannot hold both ends of a
+  route. A relay's subnet is judged by the address of this node's session
+  with it, else by the address the relay announced, which is its own word.
+  Adverts carry no address: a relay this node knows only by advert, as the
+  other end's rendezvous relay often is, or one at a private address,
+  shares a subnet with none, and a party with addresses in several subnets
+  still gets both ends. Relays are drawn one at a time, so with
+  `distinct_operators` a route can fail although relays distinct in both
+  subnet and operator exist.
   A route is of distinct operators only when asked (`distinct_operators`),
   and an operator is what a relay declares (`onion_relay.operator`), like
   Tor's relay family. It keeps honest operators apart; one party running
