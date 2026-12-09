@@ -1,5 +1,7 @@
 package mesh
 
+import "slices"
+
 // Automatic discovery grows a useful neighborhood, not all the way to the
 // admission ceiling. Explicit contacts, static peers and inbound connections
 // retain the hard MaxPeers capacity; existing connections are never trimmed.
@@ -53,8 +55,12 @@ func (n *Node) discoveryRelayBudgetLocked() int {
 	return max(0, min(relayDialQuota-n.relayCapableConnectedLocked(), n.discoveryBatchLimitLocked()))
 }
 
+// selectDiscoveryTargetsLocked picks a pass's dials: anchor repairs first,
+// filling ordinary slots, then relay repairs and ordinary growth.
 func (n *Node) selectDiscoveryTargetsLocked(candidates []discoveredPeerTarget) []discoveredPeerTarget {
+	anchors, candidates := n.selectAnchorTargetsLocked(candidates)
 	ordinary, relay := n.discoveryDialBudgetLocked(), n.discoveryRelayBudgetLocked()
+	ordinary = max(0, ordinary-len(anchors))
 	selected := selectDialTargets(candidates, max(ordinary, relay), relay)
 	// selectDialTargets reserves capable peers first. Extra repair slots may
 	// only contain those peers: a missing relay must not restart plain growth.
@@ -64,5 +70,6 @@ func (n *Node) selectDiscoveryTargetsLocked(candidates []discoveredPeerTarget) [
 			repairs++
 		}
 	}
-	return selected[:min(len(selected), max(ordinary, repairs))]
+	selected = slices.Concat(anchors, selected[:min(len(selected), max(ordinary, repairs))])
+	return selected[:min(len(selected), n.discoveryBatchLimitLocked())]
 }

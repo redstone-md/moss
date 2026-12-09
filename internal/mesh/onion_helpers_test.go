@@ -35,6 +35,8 @@ type onionNodeSpec struct {
 	identity *mcrypto.Identity
 	// authority is the fast relay authority the node pins.
 	authority string
+	// goal is the node's discovery neighbour goal; the default when zero.
+	goal int
 }
 
 func (o *onionNet) start(spec onionNodeSpec) *Node {
@@ -45,6 +47,9 @@ func (o *onionNet) start(spec onionNodeSpec) *Node {
 	cfg.OnionFastAuthority = spec.authority
 	if spec.maxPeers > 0 {
 		cfg.MaxPeers = spec.maxPeers
+	}
+	if spec.goal > 0 {
+		cfg.GossipSub.D, cfg.GossipSub.DLo, cfg.GossipSub.DHigh, cfg.GossipSub.DOut = spec.goal, spec.goal, spec.goal, spec.goal
 	}
 	for _, link := range spec.links {
 		cfg.StaticPeers = append(cfg.StaticPeers, net.JoinHostPort("127.0.0.1", strconv.Itoa(link.ListenPort())))

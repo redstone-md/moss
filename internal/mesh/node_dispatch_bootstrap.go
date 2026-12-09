@@ -431,12 +431,15 @@ func (n *Node) bootstrapSeedTargets() []string {
 		return nil
 	}
 	budget := n.discoveryDialBudgetLocked()
+	explore := n.exploreAddrsLocked(budget, now)
 	static := make(map[string]bool, len(n.config.StaticPeers))
 	for _, addr := range n.config.StaticPeers {
 		static[addr] = true
 	}
 
 	targets := make([]string, 0, len(n.trackerSeeds))
+	// spare holds the seeds only an anchor exploration dial may take.
+	var spare []string
 	liveHosts := liveSessionHostsLocked(n.peers)
 	for addr, seenAt := range n.trackerSeeds {
 		if addr == "" {
@@ -448,7 +451,7 @@ func (n *Node) bootstrapSeedTargets() []string {
 			delete(n.bootstrapDialFailures, addr)
 			continue
 		}
-		if budget <= 0 && !static[addr] {
+		if budget <= 0 && !static[addr] && !explore {
 			continue
 		}
 		if addr == localAddr || hasPeerAddrLocked(n.peers, addr) {
@@ -479,6 +482,10 @@ func (n *Node) bootstrapSeedTargets() []string {
 		if n.hostInBackoffLocked(dialHost(addr), cooldown, now) {
 			continue
 		}
+		if budget <= 0 && !static[addr] {
+			spare = append(spare, addr)
+			continue
+		}
 		targets = append(targets, addr)
 	}
 
@@ -489,6 +496,7 @@ func (n *Node) bootstrapSeedTargets() []string {
 	selected := make([]string, 0, min(len(targets), limit))
 	for _, addr := range targets {
 		if budget <= 0 && !static[addr] {
+			spare = append(spare, addr)
 			continue
 		}
 		selected = append(selected, addr)
@@ -497,6 +505,14 @@ func (n *Node) bootstrapSeedTargets() []string {
 		n.hostDials[dialHost(addr)] = now
 		if len(selected) == limit {
 			break
+		}
+	}
+	if explore && len(selected) < limit {
+		sort.Strings(spare)
+		if addr := n.exploreSeedLocked(spare, selected, now); addr != "" {
+			selected = append(selected, addr)
+			n.bootstrapDials[addr] = now
+			n.hostDials[dialHost(addr)] = now
 		}
 	}
 	return selected

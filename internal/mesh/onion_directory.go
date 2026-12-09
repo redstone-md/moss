@@ -140,6 +140,14 @@ func (d *onionDirectory) learn(advert onionAdvert) bool {
 	return true
 }
 
+// advert is the advert the directory holds for id.
+func (d *onionDirectory) advert(id string) (onionAdvert, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	advert, ok := d.adverts[id]
+	return advert, ok
+}
+
 // onionAdverts is a snapshot of the directory: the adverts it held, by peer
 // id. Routes are built from one snapshot, so every choice sees the same
 // adverts.

@@ -12,7 +12,13 @@ const discoveryCandidateAddr = "203.0.113.250:4001"
 
 func discoveryBudgetFixture(t *testing.T) *Node {
 	t.Helper()
-	cfg := DefaultConfig()
+	return discoveryBudgetFixtureWith(t, DefaultConfig())
+}
+
+// discoveryBudgetFixtureWith is a node built from cfg at its neighbour goal,
+// with one dialable candidate known by id and as a tracker seed.
+func discoveryBudgetFixtureWith(t *testing.T, cfg Config) *Node {
+	t.Helper()
 	cfg.Trackers = nil
 	node, err := NewNode("discovery-budget", nil, cfg)
 	if err != nil {

@@ -43,6 +43,15 @@ resolved them must keep resolving them.
   malformed issuer or token, with `ErrOnionOptionInvalid`
   (`MOSS_ERR_CONFIG_INVALID`) and the reason in `Moss_LastError`. Go hosts
   pin the fast relay authority with `Config.OnionFastAuthority`.
+- **A node keeps sessions with two anchor relays.** A node that pins a fast
+  relay authority treats a consenting relay that authority certifies as an
+  anchor, recognised by its certificate in the advert the relay sends on
+  connect, never by address. Until it holds sessions with two, discovery
+  dials the anchors it knows an address for beyond the neighbour goal, or,
+  knowing none, one candidate per dial pass it never held a session with,
+  so a rendezvous can open at a relay the node already reaches even when
+  its first neighbours forward no adverts. Existing sessions are never
+  closed. MeshInfo reports `anchor_peer_count`.
 
 ### Changed
 - **Mailbox envelopes name their mailbox in its own field.** Mailbox

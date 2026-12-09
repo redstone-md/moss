@@ -137,7 +137,13 @@ seeing both ends. They are not a mixnet:
   sender can only route through relays and to targets whose advert reached
   it; a new peer is handed the 24 freshest, and each node keeps 4096. Until a
   withdrawal reaches a sender, it may still pick that relay, which then
-  refuses honestly.
+  refuses honestly. A node that pins a fast relay authority keeps sessions
+  with two anchors, relays that authority certifies, beyond its neighbour
+  goal, since neighbours of older builds pass on no advert. It dials anchors
+  whose address it knows first; knowing none, it dials one peer it never
+  held a session with per dial pass, so on a network without anchors it
+  grows to `max_peers`. A node that pins no authority finds relays only
+  through adverts its neighbours forward.
 - **Reachability.** The last relay must already hold a session with the
   target or be able to dial it directly (with hole punching). A relay does not
   fall back to the relay path for the next hop, so a target behind a NAT no

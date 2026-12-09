@@ -99,7 +99,7 @@ func (n *Node) emitNodeStats() {
 	fields := map[string]any{}
 	for _, k := range []string{
 		"peer_count", "direct_peer_count", "relayed_peer_count",
-		"relay_capable_peer_count", "relay_session_count", "relay_route_count",
+		"relay_capable_peer_count", "anchor_peer_count", "relay_session_count", "relay_route_count",
 		"known_peer_count", "supernode_ready", "nat_type", "mesh_id",
 	} {
 		if v, ok := info[k]; ok {

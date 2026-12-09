@@ -192,6 +192,11 @@ type Node struct {
 	// bootstrapDialFailures grows the retry interval of a single seed addr
 	// past the flat HandshakeTimeout cooldown. See node_dial_budget.go.
 	bootstrapDialFailures map[string]int
+	// anchorExplored holds the peers and addresses this node held a session
+	// with; anchorExploredAt is when it last dialed an unknown candidate in
+	// search of an anchor. See node_anchor_discovery.go.
+	anchorExplored   *legTable[struct{}]
+	anchorExploredAt time.Time
 
 	// announceForwards throttles re-flooding per advertised peer. See
 	// shouldForwardAnnounce.
@@ -543,6 +548,7 @@ type meshInfo struct {
 	DirectPeerCount        int          `json:"direct_peer_count"`
 	RelayedPeerCount       int          `json:"relayed_peer_count"`
 	RelayCapablePeerCount  int          `json:"relay_capable_peer_count"`
+	AnchorPeerCount        int          `json:"anchor_peer_count"`
 	RelaySessionCount      int          `json:"relay_session_count"`
 	RelayRouteCount        int          `json:"relay_route_count"`
 	Channels               []string     `json:"channels"`

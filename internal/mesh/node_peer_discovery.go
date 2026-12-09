@@ -14,8 +14,8 @@ type discoveredPeerTarget struct {
 	info   knownPeer
 }
 
-func (n *Node) discoveredPeerTargets() []discoveredPeerTarget {
-	now := time.Now()
+// discoveryDialCooldown is the base retry interval of a known peer.
+func (n *Node) discoveryDialCooldown() time.Duration {
 	cooldown := n.config.HandshakeTimeout()
 	if cooldown < n.config.Heartbeat() {
 		cooldown = n.config.Heartbeat()
@@ -23,6 +23,32 @@ func (n *Node) discoveredPeerTargets() []discoveredPeerTarget {
 	if cooldown <= 0 {
 		cooldown = time.Second
 	}
+	return cooldown
+}
+
+// knownPeerDialableLocked reports whether discovery may dial a known peer
+// now, budgets and the glare rule aside.
+func (n *Node) knownPeerDialableLocked(peerID string, info knownPeer, cooldown time.Duration, now time.Time) bool {
+	if info.addr == "" || (!info.verified && !info.thirdPartyDialable) {
+		return false
+	}
+	if _, connected := n.peers[peerID]; connected {
+		return false
+	}
+	// Host budget: one machine that keeps failing its dials must not be
+	// re-offered per record. The directory had 41 records of one dead host
+	// and every pass spent its whole dial budget there, because each record
+	// looked like a fresh candidate.
+	if n.hostInBackoffLocked(dialHost(info.addr), cooldown, now) {
+		return false
+	}
+	lastDial := n.peerDials[peerID]
+	return lastDial.IsZero() || now.Sub(lastDial) >= peerDialBackoff(cooldown, n.peerDialFailures[peerID])
+}
+
+func (n *Node) discoveredPeerTargets() []discoveredPeerTarget {
+	now := time.Now()
+	cooldown := n.discoveryDialCooldown()
 
 	// Fast path under the read lock: filter to the candidates that are legal
 	// to dial right now and snapshot them. Scoring and sorting the whole
@@ -32,29 +58,17 @@ func (n *Node) discoveredPeerTargets() []discoveredPeerTarget {
 	n.mu.RLock()
 	ordinaryBudget := n.discoveryDialBudgetLocked()
 	relayBudget := n.discoveryRelayBudgetLocked()
-	full := ordinaryBudget == 0 && relayBudget == 0
+	anchorBudget := n.discoveryAnchorBudgetLocked()
+	full := ordinaryBudget == 0 && relayBudget == 0 && anchorBudget == 0
 	localID := n.localPeerID()
 	localPublic := n.natProfile.Load().(nat.Profile).PublicReachable
 	candidates := make([]discoveredPeerTarget, 0, min(len(n.knownPeers), n.config.MaxPeers))
 	if !full {
 		for peerID, info := range n.knownPeers {
-			if peerID == localID || info.addr == "" {
+			if peerID == localID || (ordinaryBudget == 0 && anchorBudget == 0 && !info.relayCapable) {
 				continue
 			}
-			if !info.verified && !info.thirdPartyDialable {
-				continue
-			}
-			if ordinaryBudget == 0 && !info.relayCapable {
-				continue
-			}
-			if _, connected := n.peers[peerID]; connected {
-				continue
-			}
-			// Host budget: one machine that keeps failing its dials must not
-			// be re-offered per record. The directory had 41 records of one
-			// dead host and every pass spent its whole dial budget there,
-			// because each record looked like a fresh candidate.
-			if n.hostInBackoffLocked(dialHost(info.addr), cooldown, now) {
+			if !n.knownPeerDialableLocked(peerID, info, cooldown, now) {
 				continue
 			}
 			// Glare avoidance: when both ends are publicly dialable, only the
@@ -66,15 +80,13 @@ func (n *Node) discoveredPeerTargets() []discoveredPeerTarget {
 			// The higher-id node relies on the lower-id node's inbound dial instead.
 			// If either end is not publicly reachable the inbound dial may not land,
 			// so we keep dialing regardless to preserve connectivity.
-			// A capable relay may already have met its own discovery goal and
-			// never initiate. Repair our bounded relay deficit without waiting
-			// for that peer to grow; ordinary peers still follow the glare rule.
+			// A capable relay or an anchor may already have met its own
+			// discovery goal and never initiate. Repair our bounded relay and
+			// anchor deficits without waiting for that peer to grow; ordinary
+			// peers still follow the glare rule.
 			repairRelay := relayBudget > 0 && info.relayCapable
-			if localPublic && info.publicReachable && localID > peerID && !repairRelay {
-				continue
-			}
-			lastDial := n.peerDials[peerID]
-			if !lastDial.IsZero() && now.Sub(lastDial) < peerDialBackoff(cooldown, n.peerDialFailures[peerID]) {
+			repairAnchor := anchorBudget > 0 && (ordinaryBudget == 0 || n.isAnchor(peerID))
+			if localPublic && info.publicReachable && localID > peerID && !repairRelay && !repairAnchor {
 				continue
 			}
 			candidates = append(candidates, discoveredPeerTarget{
