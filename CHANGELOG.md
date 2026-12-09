@@ -54,17 +54,18 @@ resolved them must keep resolving them.
   once it shows it is no anchor while the node is past its goal. A full
   onion directory keeps the adverts of peers the node holds a session
   with. MeshInfo reports `anchor_peer_count`.
-- **Neighbors and onion routes spread over subnets.** Automatic discovery
-  holds at most `max_peers_per_subnet` (default 2) sessions and dials in
-  one /24 (IPv4) or /48 (IPv6), and a node that serves no one refuses
-  unsolicited inbound sessions past that limit, so one rented address
-  block cannot take most of a client's neighbors. Nodes that relay or can
-  relay (onion relay consent, an active supernode, a publicly reachable
-  node) accept any number; private, loopback and carrier-grade NAT
-  addresses, anchors, static peers, explicit dials and the inbound
-  sessions of peers a node is direct-connecting to are not limited, and no
-  session is closed. No two relays of an onion route or rendezvous share a subnet;
-  with too few subnets the route fails with `ErrOnionNoRoute`.
+- **Neighbors and onion routes spread over subnets.** Automatic dials
+  (discovery, tracker seeds and kicks, relay upgrades) hold at most
+  `max_peers_per_subnet` (default 2) sessions and dials in one /24 (IPv4)
+  or /48 (IPv6), and a node that serves no one refuses unsolicited inbound
+  sessions past that limit, so one rented address block cannot take most
+  of a client's neighbors. Nodes that relay or can relay (onion relay
+  consent, an active supernode, a publicly reachable node) accept any
+  number. Private, loopback and carrier-grade NAT addresses, anchors,
+  static peers, `ConnectToPeer` targets and the application's own dials
+  are not limited, and no session is closed. No two relays of an onion
+  route or rendezvous share a subnet; when no such set exists the route
+  fails with `ErrOnionNoRoute`, saying it needs distinct subnets.
 
 ### Changed
 - **Mailbox envelopes name their mailbox in its own field.** Mailbox

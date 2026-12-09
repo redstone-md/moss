@@ -37,13 +37,16 @@ This document exists to keep repository claims aligned with current runtime beha
 
 - A node keeps at most `max_peers_per_subnet` (2) neighbors in one /24 or
   /48. The limit counts sessions, not people: peers behind one ISP NAT or
-  one carrier's /24 share it. A node that serves no one refuses an
-  unsolicited inbound session past it, a contact's inbound dial included
-  while the node is not reaching for that contact itself. Its own dials are
-  not limited, and the inbound session of a peer it is direct-connecting
-  to (an explicit connect, a hole punch, a simultaneous open the peer's
-  dial wins) counts as its own. A node that consents to onion relaying, is
-  a supernode or is publicly reachable accepts any number.
+  one carrier's /24 share it. Discovery, tracker seed and kick dials and
+  relay upgrades dial no more into a full subnet. A node that serves no one
+  refuses an unsolicited inbound session past it, a contact's inbound dial
+  included unless the application asked for that contact
+  (`ConnectToPeer`). Static peers, anchors, explicit targets and the dials
+  the application makes itself are not limited. A node that consents to
+  onion relaying, is a supernode or is publicly reachable accepts any
+  number.
+- Relayed sessions show no address of their own and are not counted: only
+  the cap on relayed peers bounds them.
 - It raises the cost of crowding a node's neighborhood; it does not stop a
   party with addresses in many subnets, and IPv6 /48s are cheap.
 - An anchor is recognised by its advert. Until that advert arrives an
@@ -146,7 +149,7 @@ seeing both ends. They are not a mixnet:
 - **Timing.** Packets are forwarded at once, without mixing, delays or cover
   traffic. Someone who watches the first and the last relay, or runs both,
   can match the two ends by timing and volume.
-- **Operators.** No two relays of a route are in one /24 (IPv4) or /48
+- **Subnets.** No two relays of a route are in one /24 (IPv4) or /48
   (IPv6), so one party renting an address block cannot hold both ends of a
   route. A relay's subnet is judged by the address of this node's session
   with it, else by the address the relay announced, which is its own word.
@@ -154,14 +157,12 @@ seeing both ends. They are not a mixnet:
   no address: a relay it knows only by advert, as the other end's
   rendezvous relay usually is, is unconstrained, a relay at a private
   address shares a subnet with none, and a party with addresses in several
-  subnets still gets both ends. Relays are drawn one at a time, so with
-  `distinct_operators` a route can fail although relays distinct in both
-  subnet and operator exist.
-  A route is of distinct operators only when asked (`distinct_operators`),
-  and an operator is what a relay declares (`onion_relay.operator`), like
-  Tor's relay family. It keeps honest operators apart; one party running
-  many relays under different names, or none, still gets both ends of a
-  route through two of them.
+  subnets still gets both ends.
+- **Operators.** A route is of distinct operators only when asked
+  (`distinct_operators`), and an operator is what a relay declares
+  (`onion_relay.operator`), like Tor's relay family. It keeps honest
+  operators apart; one party running many relays under different names, or
+  none, still gets both ends of a route through two of them.
 - **Directory.** Onion keys and relay consent travel in flooded onion
   adverts, a new gossip type that older nodes neither read nor forward. A
   sender can only route through relays and to targets whose advert reached

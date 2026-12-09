@@ -99,8 +99,9 @@ func (n *Node) OnionRelay() OnionRelayConfig {
 
 // OnionRendezvousOptions chooses the relay a rendezvous waits at: never the
 // relay of the other end's address in Avoid, nor any relay of its subnet,
-// nor with DistinctOperators any relay of its operator. FastIssuer, the issuer key id of the caller's
-// tokens, makes it wait at a relay that redeems them when one is known.
+// nor with DistinctOperators any relay of its operator. FastIssuer, the
+// issuer key id of the caller's tokens, makes it wait at a relay that
+// redeems them when one is known.
 type OnionRendezvousOptions = mesh.OnionRendezvousOptions
 
 // OnionRelayInfo names one relay of an open route and its declared operator.

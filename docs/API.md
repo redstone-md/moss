@@ -1184,10 +1184,10 @@ Notes:
   neighbors in one /24 (IPv4) or /48 (IPv6). Automatic discovery dials no
   more into a subnet that holds them, sessions and dials in flight
   together, and a node that serves no one refuses unsolicited inbound
-  sessions past it (a peer it is direct-connecting to is solicited);
-  a node that consents to onion relaying, is a supernode or is publicly
-  reachable accepts them. Private, loopback and carrier-grade NAT addresses,
-  anchors, static peers and explicit dials are not limited, and no existing
+  sessions past it; a node that consents to onion relaying, is a supernode
+  or is publicly reachable accepts them. Private, loopback and
+  carrier-grade NAT addresses, anchors, static peers, `ConnectToPeer`
+  targets and the application's own dials are not limited, and no existing
   session is closed. See [Known Limitations](KNOWN_LIMITATIONS.md).
 - `onion_relay` (Go `Config.OnionRelay`) is the owner's consent to relay
   other people's onion traffic, off when omitted; see
