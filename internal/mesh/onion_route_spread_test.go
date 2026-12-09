@@ -87,12 +87,26 @@ func TestOnionRouteNeverHoldsTwoRelaysOfOneSubnet(t *testing.T) {
 	}
 }
 
-// Too few subnets fail a route, and the error says so.
+// Too few subnets fail a route, to a node or between rendezvous, and the
+// error says so.
 func TestOnionRouteOfTooFewSubnetsSaysSo(t *testing.T) {
-	node, _ := subnetRelays(t, relaysAt("203.0.113.1:4001", "203.0.113.2:4001", "198.51.100.1:4001"))
+	node, ids := subnetRelays(t, relaysAt("203.0.113.1:4001", "203.0.113.2:4001", "198.51.100.1:4001"))
 	_, err := node.buildOnionRoute("target", OnionRouteOptions{Hops: 3})
-	if !errors.Is(err, ErrOnionNoRoute) || !strings.Contains(err.Error(), "distinct subnets") {
-		t.Fatalf("three relays over two subnets returned %v", err)
+	assertNeedsDistinctSubnets(t, err)
+
+	local, err := newOnionRendezvous(ids[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote := rendezvousAddress{mailbox: "mailbox", relay: ids[2], key: node.onion.key.Public()}
+	_, err = node.buildRendezvousRoute(local, remote, OnionRouteOptions{Hops: 3})
+	assertNeedsDistinctSubnets(t, err)
+}
+
+func assertNeedsDistinctSubnets(t *testing.T, err error) {
+	t.Helper()
+	if !errors.Is(err, ErrOnionNoRoute) || !strings.Contains(err.Error(), "relays from distinct subnets") {
+		t.Fatalf("relays over too few subnets returned %v", err)
 	}
 }
 

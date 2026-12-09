@@ -2,8 +2,10 @@ package mesh
 
 import "fmt"
 
-// routeSearchSteps bounds the combinations one relay pick tries. A
-// directory of a few hundred relays is searched exhaustively within it.
+// routeSearchSteps bounds the candidates one relay pick tries. Relays that
+// hold the same groups are tried once each, so a search over few subnets
+// ends early; one over many relays of distinct operators that finds no set
+// may stop at the bound and fail although a set exists.
 const routeSearchSteps = 1 << 16
 
 // routeGroup is something two hops of one route must not share: a subnet
@@ -164,9 +166,9 @@ func (s *routeSpread) shortfall(qualified, count int, exhausted bool) error {
 	case qualified < count:
 		return fmt.Errorf("%w: %d consenting relays qualify, %d needed", ErrOnionNoRoute, qualified, count)
 	case exhausted:
-		return fmt.Errorf("%w: no %d relays from %s found within %d tries", ErrOnionNoRoute, count, apart, routeSearchSteps)
+		return fmt.Errorf("%w: no %d relays from %s found in %d tries", ErrOnionNoRoute, count, apart, routeSearchSteps)
 	default:
-		return fmt.Errorf("%w: no %d of %d qualifying relays are from %s", ErrOnionNoRoute, count, qualified, apart)
+		return fmt.Errorf("%w: %d relays from %s needed, none among %d that qualify", ErrOnionNoRoute, count, apart, qualified)
 	}
 }
 
