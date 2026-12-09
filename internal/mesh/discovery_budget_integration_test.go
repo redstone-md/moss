@@ -1,6 +1,7 @@
 package mesh
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
@@ -117,4 +118,74 @@ func TestDiscoveryRelayFallbackStopsOnceWaitingBegins(t *testing.T) {
 	if caller.peerByID(target.localPeerID()) != nil {
 		t.Fatal("a discovery dial added a relayed peer after Waiting began")
 	}
+}
+
+// anchorClient is a fresh node that pins issuer's authority and has met
+// its neighbour goal through one plain neighbour of its own. The neighbour
+// never meets an anchor, so like a foreign node it passes on no onion
+// advert. The anchors and decoy are only addresses discovery handed it.
+func anchorClient(t *testing.T, o *onionNet, issuer *fastIssuer, candidates ...*Node) *Node {
+	t.Helper()
+	neighbour := o.start(onionNodeSpec{})
+	client := o.start(onionNodeSpec{goal: 1, links: []*Node{neighbour}, authority: issuer.pin()})
+	waitForConnectedPeer(t, client, onionID(neighbour), 10*time.Second)
+	client.mu.RLock()
+	budget := client.discoveryDialBudgetLocked()
+	client.mu.RUnlock()
+	if budget != 0 {
+		t.Fatalf("the client has not met its neighbour goal: budget=%d", budget)
+	}
+	if relays := client.onion.directory.snapshot().relays(func(string, onionAdvert) bool { return false }); len(relays) != 0 {
+		t.Fatalf("the client's neighbour passed on relay adverts: %v", relays)
+	}
+	for _, candidate := range candidates {
+		injectKnownPeer(client, onionID(candidate), candidate.ListenPort())
+	}
+	return client
+}
+
+// waitForAnchors blocks until node holds a direct session with every one of
+// anchors and its mesh info counts them, on discovery's own dial cadence.
+func waitForAnchors(t *testing.T, node *Node, anchors ...*Node) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		var info struct {
+			Anchors int `json:"anchor_peer_count"`
+		}
+		_ = json.Unmarshal([]byte(node.MeshInfoJSON()), &info)
+		held := info.Anchors == len(anchors)
+		for _, anchor := range anchors {
+			held = held && node.directPeerConnected(onionID(anchor))
+		}
+		if held {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("the client never held sessions with both anchors; info=%s", node.MeshInfoJSON())
+}
+
+func TestFreshClientsReachTwoAnchorsAndCallThroughThem(t *testing.T) {
+	issuer := newFastIssuer(t)
+	o := newOnionNet(t)
+	first := o.start(issuer.relaySpec(t, issuer.certified))
+	second := o.start(issuer.relaySpec(t, issuer.certified, first))
+	decoy := o.start(onionNodeSpec{})
+	caller := anchorClient(t, o, issuer, decoy, first, second)
+	callee := anchorClient(t, o, issuer, decoy, first, second)
+
+	waitForAnchors(t, caller, first, second)
+	waitForAnchors(t, callee, first, second)
+	toCallee, toCaller := sinkPackets(callee), sinkPackets(caller)
+	r := rendezvousNet{caller: caller, callee: callee}
+	callerAddress, calleeAddress := r.call(t, 2, false)
+	if err := caller.SendOnion(mailboxOf(t, calleeAddress), []byte("ring")); err != nil {
+		t.Fatalf("caller SendOnion: %v", err)
+	}
+	if err := callee.SendOnion(mailboxOf(t, callerAddress), []byte("pick up")); err != nil {
+		t.Fatalf("callee SendOnion: %v", err)
+	}
+	toCallee.waitFor(t, 1)
+	toCaller.waitFor(t, 1)
 }

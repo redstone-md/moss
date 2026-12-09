@@ -509,11 +509,11 @@ func (n *Node) kickTargets(peers []string) []string {
 		}
 		if len(kicked) >= limit {
 			// Past the ordinary slots, only an address never held may take
-			// the anchor exploration dial.
-			if n.anchorExploredLocked(addr) {
+			// the exploration dial.
+			if n.exploredLocked(addr) {
 				continue
 			}
-			explore = !n.takeAnchorExplorationLocked(now)
+			explore = !n.takeExplorationLocked(now)
 		}
 		seenHosts[host] = struct{}{}
 		n.bootstrapDials[addr] = now
@@ -864,7 +864,7 @@ func (n *Node) registerPeerFromPacket(ctx context.Context, session *transport.Se
 		knownAddr = current.addr
 	}
 	n.peers[peerID] = peer
-	n.noteSessionForAnchorsLocked(peerID, addr)
+	n.noteExploredLocked(peerID, addr)
 	n.notifyDirectPeerLocked(peerID)
 	n.emitSessionOpen(peer)
 	// A session at this addr — inbound dial, outbound masq, UDP punch, any

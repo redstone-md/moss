@@ -438,7 +438,7 @@ func (n *Node) bootstrapSeedTargets() []string {
 	}
 
 	targets := make([]string, 0, len(n.trackerSeeds))
-	// spare holds the seeds only an anchor exploration dial may take.
+	// spare holds the seeds only an exploration dial may take.
 	var spare []string
 	liveHosts := liveSessionHostsLocked(n.peers)
 	for addr, seenAt := range n.trackerSeeds {

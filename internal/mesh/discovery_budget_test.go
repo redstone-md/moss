@@ -1,25 +1,25 @@
 package mesh
 
 import (
+	"crypto/ed25519"
+	"encoding/base64"
 	"fmt"
 	"testing"
 	"time"
 
+	"github.com/redstone-md/moss/internal/gossip"
 	"github.com/redstone-md/moss/internal/nat"
 )
 
 const discoveryCandidateAddr = "203.0.113.250:4001"
 
+// discoveryBudgetFixture is a node at its neighbour goal with every repair
+// quota met, and one dialable candidate known by id and as a tracker seed.
 func discoveryBudgetFixture(t *testing.T) *Node {
 	t.Helper()
-	return discoveryBudgetFixtureWith(t, DefaultConfig())
-}
-
-// discoveryBudgetFixtureWith is a node built from cfg at its neighbour goal,
-// with one dialable candidate known by id and as a tracker seed.
-func discoveryBudgetFixtureWith(t *testing.T, cfg Config) *Node {
-	t.Helper()
+	cfg := DefaultConfig()
 	cfg.Trackers = nil
+	cfg.OnionFastAuthority = base64.StdEncoding.EncodeToString(newFastAuthority(t).Public().(ed25519.PublicKey))
 	node, err := NewNode("discovery-budget", nil, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -27,11 +27,34 @@ func discoveryBudgetFixtureWith(t *testing.T, cfg Config) *Node {
 	for i := 0; i < cfg.GossipSub.DHigh; i++ {
 		id := fmt.Sprintf("ambient-%d", i)
 		node.peers[id] = &peerConn{id: id, addr: fmt.Sprintf("198.51.100.%d:4001", i+1), outbound: true}
-		node.knownPeers[id] = knownPeer{id: id, relayCapable: i < relayDialQuota}
+		node.knownPeers[id] = knownPeer{id: id, relayCapable: i < relayQuota.want}
+		if i < anchorQuota.want {
+			certifyAnchor(node, id)
+		}
 	}
 	node.knownPeers["candidate"] = knownPeer{id: "candidate", addr: discoveryCandidateAddr, verified: true}
 	node.trackerSeeds[discoveryCandidateAddr] = time.Now()
 	return node
+}
+
+// anchorDeficitFixture is discoveryBudgetFixture with no anchor among its
+// neighbours.
+func anchorDeficitFixture(t *testing.T) *Node {
+	t.Helper()
+	node := discoveryBudgetFixture(t)
+	node.onion.directory = newOnionDirectory()
+	return node
+}
+
+// certifyAnchor puts a certified consenting relay advert for peerID in
+// node's onion directory.
+func certifyAnchor(node *Node, peerID string) {
+	node.onion.directory.learn(onionAdvert{
+		OnionAdvert: gossip.OnionAdvert{Relay: true},
+		peerID:      peerID,
+		issued:      1,
+		fastUntil:   time.Now().Add(time.Hour),
+	})
 }
 
 func automaticDiscoveryCount(node *Node, path string) int {
@@ -169,5 +192,62 @@ func TestDiscoveryClampsBatchToOneRemainingHardSlot(t *testing.T) {
 				t.Fatalf("one remaining hard slot selected %d dials", count)
 			}
 		})
+	}
+}
+
+func TestAKnownAnchorIsDialedPastTheGoal(t *testing.T) {
+	node := anchorDeficitFixture(t)
+	node.knownPeers["plain"] = knownPeer{id: "plain", addr: "203.0.113.248:4001", verified: true, lastSeen: time.Now()}
+	certifyAnchor(node, "candidate")
+	if got := len(node.kickTargets([]string{"203.0.113.247:4001"})); got != 0 {
+		t.Fatalf("a tracker kick explored %d unknown addresses while an anchor is known", got)
+	}
+	targets := node.discoveredPeerTargets()
+	if len(targets) != 1 || targets[0].peerID != "candidate" {
+		t.Fatalf("the anchor deficit did not dial exactly the known anchor: %v", targets)
+	}
+}
+
+func TestWithoutAKnownAnchorDiscoveryExploresOneUnheldPeer(t *testing.T) {
+	node := anchorDeficitFixture(t)
+	const heldAddr = "203.0.113.248:4001"
+	node.knownPeers["held"] = knownPeer{id: "held", addr: heldAddr, verified: true, lastSeen: time.Now()}
+	node.knownPeers["fresh"] = knownPeer{id: "fresh", addr: "203.0.113.249:4001", verified: true}
+	node.mu.Lock()
+	node.noteExploredLocked("held", heldAddr)
+	node.mu.Unlock()
+
+	targets := node.discoveredPeerTargets()
+	if len(targets) != 1 || targets[0].peerID == "held" {
+		t.Fatalf("exploration did not dial exactly one peer it never held: %v", targets)
+	}
+	node.exploredAt = time.Time{}
+	kicked := node.kickTargets([]string{heldAddr, "203.0.113.247:4001"})
+	if len(kicked) != 1 || kicked[0] != "203.0.113.247:4001" {
+		t.Fatalf("a tracker kick did not explore exactly the address it never held: %v", kicked)
+	}
+	node.exploredAt = time.Time{}
+	const freshSeed = "203.0.113.251:4001"
+	node.trackerSeeds[heldAddr] = time.Now()
+	node.trackerSeeds[freshSeed] = time.Now()
+	if seeds := node.bootstrapSeedTargets(); len(seeds) != 1 || seeds[0] != freshSeed {
+		t.Fatalf("the seed pass did not explore exactly the seed it never held: %v", seeds)
+	}
+}
+
+func TestExplorationStopsEightSessionsPastTheGoal(t *testing.T) {
+	node := anchorDeficitFixture(t)
+	for i := range 8 {
+		id := fmt.Sprintf("explored-%d", i)
+		node.peers[id] = &peerConn{id: id, addr: fmt.Sprintf("192.0.2.%d:4001", i+1), outbound: true}
+	}
+	for _, path := range []string{"known", "tracker_kick", "tracker_seed"} {
+		if got := automaticDiscoveryCount(node, path); got != 0 {
+			t.Fatalf("%s explored %d more peers eight sessions past the goal", path, got)
+		}
+	}
+	delete(node.peers, "explored-0")
+	if targets := node.discoveredPeerTargets(); len(targets) != 1 {
+		t.Fatalf("exploration did not resume below the cap: %v", targets)
 	}
 }

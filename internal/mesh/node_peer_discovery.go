@@ -57,15 +57,15 @@ func (n *Node) discoveredPeerTargets() []discoveredPeerTarget {
 	// envelope handling for the entire node.
 	n.mu.RLock()
 	ordinaryBudget := n.discoveryDialBudgetLocked()
-	relayBudget := n.discoveryRelayBudgetLocked()
-	anchorBudget := n.discoveryAnchorBudgetLocked()
-	full := ordinaryBudget == 0 && relayBudget == 0 && anchorBudget == 0
+	short := n.repairingLocked()
+	full := ordinaryBudget == 0 && len(short) == 0
 	localID := n.localPeerID()
 	localPublic := n.natProfile.Load().(nat.Profile).PublicReachable
 	candidates := make([]discoveredPeerTarget, 0, min(len(n.knownPeers), n.config.MaxPeers))
 	if !full {
 		for peerID, info := range n.knownPeers {
-			if peerID == localID || (ordinaryBudget == 0 && anchorBudget == 0 && !info.relayCapable) {
+			repair := n.repairs(short, peerID, info, ordinaryBudget)
+			if peerID == localID || (ordinaryBudget == 0 && !repair) {
 				continue
 			}
 			if !n.knownPeerDialableLocked(peerID, info, cooldown, now) {
@@ -80,13 +80,10 @@ func (n *Node) discoveredPeerTargets() []discoveredPeerTarget {
 			// The higher-id node relies on the lower-id node's inbound dial instead.
 			// If either end is not publicly reachable the inbound dial may not land,
 			// so we keep dialing regardless to preserve connectivity.
-			// A capable relay or an anchor may already have met its own
-			// discovery goal and never initiate. Repair our bounded relay and
-			// anchor deficits without waiting for that peer to grow; ordinary
-			// peers still follow the glare rule.
-			repairRelay := relayBudget > 0 && info.relayCapable
-			repairAnchor := anchorBudget > 0 && (ordinaryBudget == 0 || n.isAnchor(peerID))
-			if localPublic && info.publicReachable && localID > peerID && !repairRelay && !repairAnchor {
+			// A repair quota's peer may already have met its own discovery
+			// goal and never initiate (see repairQuota); ordinary peers
+			// still follow the glare rule.
+			if localPublic && info.publicReachable && localID > peerID && !repair {
 				continue
 			}
 			candidates = append(candidates, discoveredPeerTarget{
@@ -280,53 +277,19 @@ func (n *Node) removeKnownPeerLocked(peerID string) {
 	delete(n.announceForwards, peerID)
 }
 
-// relayDialQuota is how many relay-capable connections a node keeps alive for
-// the relay fallback path (and relay_ready); beyond it, relay-capable peers
-// are dialed only when no plain candidate is available.
-const relayDialQuota = 2
-
-func (n *Node) relayCapableConnectedLocked() int {
-	count := 0
-	for peerID, peer := range n.peers {
-		if peer == nil || peer.relayed {
-			continue
-		}
-		if n.knownPeers[peerID].relayCapable {
-			count++
-		}
-	}
-	return count
-}
-
-// selectDialTargets takes up to limit targets from the ordered candidate list.
-// While the relay quota has a deficit, that many slots are RESERVED for the
-// best relay-capable candidates regardless of where they sort — otherwise a
-// handful of fresher plain peers could starve the relay fallback. The rest of
-// the slots go to bootstrap/plain candidates in ranking order, and leftover
-// relay-capable candidates fill only what remains.
-func selectDialTargets(targets []discoveredPeerTarget, limit, relayDeficit int) []discoveredPeerTarget {
+// selectDialTargets takes up to limit targets for ordinary growth from the
+// ordered candidate list: bootstrap and plain candidates in ranking order,
+// then relay-capable ones in what remains, since the relay quota already
+// keeps enough of those.
+func selectDialTargets(targets []discoveredPeerTarget, limit int) []discoveredPeerTarget {
 	if limit <= 0 {
 		return nil
 	}
 	selected := make([]discoveredPeerTarget, 0, limit)
-	taken := make(map[string]bool, limit)
-	for _, target := range targets {
-		if relayDeficit <= 0 || len(selected) == limit {
-			break
-		}
-		if target.info.relayCapable {
-			selected = append(selected, target)
-			taken[target.peerID] = true
-			relayDeficit--
-		}
-	}
 	skipped := make([]discoveredPeerTarget, 0)
 	for _, target := range targets {
 		if len(selected) == limit {
 			break
-		}
-		if taken[target.peerID] {
-			continue
 		}
 		if target.info.relayCapable && !target.info.bootstrap {
 			skipped = append(skipped, target)

@@ -192,11 +192,11 @@ type Node struct {
 	// bootstrapDialFailures grows the retry interval of a single seed addr
 	// past the flat HandshakeTimeout cooldown. See node_dial_budget.go.
 	bootstrapDialFailures map[string]int
-	// anchorExplored holds the peers and addresses this node held a session
-	// with; anchorExploredAt is when it last dialed an unknown candidate in
-	// search of an anchor. See node_anchor_discovery.go.
-	anchorExplored   *legTable[struct{}]
-	anchorExploredAt time.Time
+	// explored holds the peers and addresses this node held a session with;
+	// exploredAt is when discovery last dialed a candidate for an exploring
+	// repair quota. See node_discovery_budget.go.
+	explored   *legTable[struct{}]
+	exploredAt time.Time
 
 	// announceForwards throttles re-flooding per advertised peer. See
 	// shouldForwardAnnounce.

@@ -85,6 +85,28 @@ func (a onionAdvert) fastFor(keyID []byte) bool {
 	return a.Relay && len(keyID) > 0 && bytes.Equal(a.FastIssuer, keyID) && time.Now().Before(a.fastUntil)
 }
 
+// anchor reports whether the advert is a consenting relay the pinned
+// authority certifies right now: an anchor, recognised by that certificate
+// and never by address. A connected peer sends its own advert first, so an
+// anchor is known right after the handshake.
+func (a onionAdvert) anchor() bool {
+	return a.Relay && time.Now().Before(a.fastUntil)
+}
+
+// anchorsWanted reports whether this node pins a fast relay authority and
+// so keeps anchor sessions (anchorQuota).
+func (n *Node) anchorsWanted() bool {
+	return n.onion != nil && n.onion.fastAuthority != nil
+}
+
+func (n *Node) isAnchor(peerID string) bool {
+	if !n.anchorsWanted() {
+		return false
+	}
+	advert, ok := n.onion.directory.advert(peerID)
+	return ok && advert.anchor()
+}
+
 // fastIssuerOf is the issuer a consenting relay's advert names, nil for
 // none or a malformed one.
 func fastIssuerOf(role *gossip.OnionAdvert) []byte {
