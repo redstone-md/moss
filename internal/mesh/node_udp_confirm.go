@@ -64,7 +64,7 @@ func (n *Node) confirmAndRegisterUDPPeer(ctx context.Context, session *transport
 	// after it would leave the dialer holding a session nobody reads.
 	n.mu.RLock()
 	allowed := n.started && ctx.Err() == nil && n.waitingAdmissionAllowedLocked(peerID, outbound, attempt) &&
-		n.admitsLocked(peerID, session.RemoteAddr().String(), outbound)
+		n.admitsLocked(peerID, session.RemoteAddr().String(), outbound, origin)
 	n.mu.RUnlock()
 	if !allowed {
 		_ = session.Close()

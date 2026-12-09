@@ -737,7 +737,7 @@ func (n *Node) registerPeerFromPacket(ctx context.Context, session *transport.Se
 	// The door (allowlist, subnet limit) is checked after the self-loop
 	// guard and before any state is created, so a refused peer leaves no
 	// trace beyond the counted drop.
-	if !n.admitsLocked(peerID, addr, outbound) {
+	if !n.admitsLocked(peerID, addr, outbound, origin) {
 		n.mu.Unlock()
 		_ = session.Close()
 		return false
@@ -801,7 +801,7 @@ func (n *Node) registerPeerFromPacket(ctx context.Context, session *transport.Se
 		n.mu.Unlock()
 		victim := n.selectOverflowPrunePeerLocked()
 		n.mu.Lock()
-		if !n.started || n.peers[peerID] != replacedPeer || !n.waitingAdmissionAllowedLocked(peerID, outbound, attempt) || !n.admitsLocked(peerID, addr, outbound) {
+		if !n.started || n.peers[peerID] != replacedPeer || !n.waitingAdmissionAllowedLocked(peerID, outbound, attempt) || !n.admitsLocked(peerID, addr, outbound, origin) {
 			n.mu.Unlock()
 			_ = session.Close()
 			return false

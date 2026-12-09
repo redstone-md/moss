@@ -51,7 +51,13 @@ func (n *Node) tryDirectConnect(targetPeerID string, timeout time.Duration) bool
 // Without this split, the preference reached the upgrade path too — so a
 // symmetric pair, once relayed, was never tried again and relay stopped being a
 // fallback and became a terminus.
+//
+// An upgrade dials only into a subnet with room (node_subnet_limit.go): the
+// address the pass picked by may have moved since.
 func (n *Node) tryDirectUpgrade(targetPeerID string, timeout time.Duration) bool {
+	if !n.subnetRoom(targetPeerID) {
+		return n.directPeerConnected(targetPeerID)
+	}
 	return n.tryDirect(targetPeerID, timeout, true)
 }
 

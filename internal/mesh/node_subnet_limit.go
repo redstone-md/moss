@@ -14,12 +14,13 @@ import (
 //     takes one record per host, and none into a /24 (IPv4) or /48 (IPv6)
 //     that already holds Config.MaxPeersPerSubnet direct sessions and dials
 //     in flight.
-//   - A node that serves no one (servesOthersLocked) refuses an unsolicited
-//     inbound session past the same limit.
+//   - A node that serves no one (servesOthersLocked) refuses a session it
+//     did not choose to dial past the same limit: an inbound one, or a hole
+//     punch, at the address the peer names.
 //   - Exempt: private, loopback, link-local and carrier-grade NAT addresses
-//     (they belong to no subnet), anchors, static peers, explicit targets
-//     (ConnectToPeer) and their inbound sessions, and dials the application
-//     makes itself. No existing session is ever closed.
+//     (they belong to no subnet), anchors, explicit targets (ConnectToPeer)
+//     and their sessions, and dials to static peers or by Connect. No
+//     existing session is ever closed.
 //   - Relayed sessions show no address of their own; relayedPeerCap bounds
 //     them, not this rule.
 
@@ -129,6 +130,20 @@ func (n *Node) upgradeFitsLocked(spread *dialSpread, peerID, addr string, now ti
 	return true
 }
 
+// subnetRoomLocked reports whether a session with peerID at addr fits its
+// subnet's held sessions, or is spared the limit.
+func (n *Node) subnetRoomLocked(peerID, addr string) bool {
+	return n.sparedLocked(peerID) || n.subnetSessionsLocked().admits(subnetOf(dialHost(addr)))
+}
+
+// subnetRoom reports whether a session with peerID at the address
+// discovery knows it by fits its subnet.
+func (n *Node) subnetRoom(peerID string) bool {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	return n.subnetRoomLocked(peerID, n.knownPeers[peerID].addr)
+}
+
 // sparedLocked reports whether peerID is spared the subnet limit: an anchor
 // or an explicit target.
 func (n *Node) sparedLocked(peerID string) bool {
@@ -138,19 +153,21 @@ func (n *Node) sparedLocked(peerID string) bool {
 // admitsLocked is the door a session passes before it takes a slot. An
 // allowlist admits only its peers: an empty one admits no one, and nil
 // keeps the open substrate; it gates registrations only, and DisallowPeer
-// tears down a live session. Past it, an inbound session faces the subnet
-// limit (see the rule above).
-func (n *Node) admitsLocked(peerID, addr string, outbound bool) bool {
+// tears down a live session. Past it, a session this node did not choose
+// to dial faces the subnet limit (see the rule above): an inbound one, or a
+// hole punch, which both ends dial at an address the peer names.
+func (n *Node) admitsLocked(peerID, addr string, outbound bool, origin string) bool {
 	if n.allowlist != nil {
 		if _, ok := n.allowlist[peerID]; !ok {
 			n.countInbound("__allowlist_rejected__")
 			return false
 		}
 	}
-	if peer := n.peers[peerID]; outbound || (peer != nil && !peer.relayed) || n.sparedLocked(peerID) || n.servesOthersLocked() {
+	chosen := outbound && origin != originHolePunchUDP
+	if peer := n.peers[peerID]; chosen || (peer != nil && !peer.relayed) || n.servesOthersLocked() {
 		return true
 	}
-	if !n.subnetSessionsLocked().admits(subnetOf(dialHost(addr))) {
+	if !n.subnetRoomLocked(peerID, addr) {
 		n.countInbound("__subnet_rejected__")
 		return false
 	}

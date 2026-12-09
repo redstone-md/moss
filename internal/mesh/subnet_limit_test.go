@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -25,11 +24,10 @@ var (
 	heldSubnetAddrs = []string{"203.0.113.1:4001", "203.0.113.2:4001"}
 )
 
-// subnetNode is an unstarted node without trackers, configured by setup.
+// subnetNode is an unstarted, isolated node configured by setup.
 func subnetNode(t *testing.T, setup func(*Config)) *Node {
 	t.Helper()
-	cfg := DefaultConfig()
-	cfg.Trackers = nil
+	cfg := isolatedTestConfig("subnet-limit-" + t.Name())
 	if setup != nil {
 		setup(&cfg)
 	}
@@ -40,13 +38,17 @@ func subnetNode(t *testing.T, setup func(*Config)) *Node {
 	return node
 }
 
-// seatHeld gives node direct sessions at addrs, named held-0, held-1, ...
-func seatHeld(t *testing.T, node *Node, addrs ...string) {
+// seatHeld gives node direct sessions at addrs, named held-0, held-1, ...,
+// and returns them.
+func seatHeld(t *testing.T, node *Node, addrs ...string) []*recordedSession {
 	t.Helper()
+	held := make([]*recordedSession, len(addrs))
 	for i, addr := range addrs {
 		id := fmt.Sprintf("held-%d", i)
-		node.peers[id] = &peerConn{id: id, addr: addr, session: newRecordedSession(t).session}
+		held[i] = newRecordedSession(t)
+		node.peers[id] = &peerConn{id: id, addr: addr, session: held[i].session}
 	}
+	return held
 }
 
 // subnetDialFixture is a node with no neighbors that may start three dials a
@@ -206,49 +208,58 @@ func TestInboundFromAnExplicitTargetPassesTheSubnetLimit(t *testing.T) {
 	}
 }
 
-// awaitDirectWait returns once a direct connect to peerID waits for its
-// session.
-func awaitDirectWait(t *testing.T, node *Node, peerID string) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		node.mu.RLock()
-		waiting := node.directWaits[peerID] != nil
-		node.mu.RUnlock()
-		if waiting {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the direct connect never waited for its session")
-		}
-		runtime.Gosched()
-	}
+// relayedPeerAt is a peer seed names that this node holds over an
+// established relay session and knows at addr.
+func relayedPeerAt(node *Node, seed byte, addr string) string {
+	remote := [32]byte{seed}
+	peerID := hex.EncodeToString(remote[:])
+	node.peers[peerID] = &peerConn{id: peerID, relayed: true}
+	node.knownPeers[peerID] = knownPeer{id: peerID, addr: addr}
+	node.relayLocals[peerID] = relayLocalSession{sessionID: peerID, remotePeerID: peerID, established: true}
+	return peerID
 }
 
 // A relayed peer in a full subnet gets no direct session from an upgrade:
-// the upgrade does not dial it, and its inbound session during one is as
-// unsolicited as any.
-func TestARelayUpgradeTakesNoDirectSessionPastTheSubnetLimit(t *testing.T) {
+// the upgrade pass does not pick it, and an upgrade does not dial an address
+// that moved into a full subnet after the pick.
+func TestARelayUpgradeDialsNoFullSubnet(t *testing.T) {
+	node := subnetNode(t, nil)
+	node.started = true
+	held := seatHeld(t, node, heldSubnetAddrs...)
+	crowded := relayedPeerAt(node, 7, "203.0.113.3:4001")
+	moving := relayedPeerAt(node, 8, "198.51.100.1:4001")
+
+	targets := node.relayPromotionTargets()
+	if slices.Contains(targets, crowded) || !slices.Contains(targets, moving) {
+		t.Fatalf("upgrade pass picked %v, want only %s", targets, moving)
+	}
+	node.knownPeers[moving] = knownPeer{id: moving, addr: "203.0.113.4:4001"}
+	if node.tryDirectUpgrade(moving, time.Second) {
+		t.Fatal("an upgrade reached a direct session in a full subnet")
+	}
+	// An upgrade first asks its neighbors where this node is seen.
+	for _, session := range held {
+		if session.writeCount() != 0 {
+			t.Fatal("an upgrade started toward an address that moved into a full subnet")
+		}
+	}
+}
+
+// A hole punch is a session both ends dial at the address the peer names:
+// past the limit it is refused like an inbound one, while a dial the node
+// chose itself is admitted.
+func TestAHolePunchPastTheSubnetLimitIsRefused(t *testing.T) {
 	node := subnetNode(t, nil)
 	node.started = true
 	seatHeld(t, node, heldSubnetAddrs...)
-	remote := [32]byte{7}
-	peerID := hex.EncodeToString(remote[:])
-	node.peers[peerID] = &peerConn{id: peerID, relayed: true}
-	node.knownPeers[peerID] = knownPeer{id: peerID, addr: "203.0.113.3:4001"}
-	node.relayLocals["relayed"] = relayLocalSession{sessionID: "relayed", remotePeerID: peerID, established: true}
-
-	if targets := node.relayPromotionTargets(); slices.Contains(targets, peerID) {
-		t.Fatalf("the upgrade pass dials a relayed peer of a full subnet: %v", targets)
+	remote := net.UDPAddrFromAddrPort(netip.MustParseAddrPort("203.0.113.3:4001"))
+	punched := newRecordedSessionAt(t, [32]byte{7}, [32]byte{7}, remote)
+	if node.registerPeerFrom(punched.session, true, originHolePunchUDP) {
+		t.Fatal("a hole punched session past the subnet limit was admitted")
 	}
-	upgraded := make(chan bool, 1)
-	go func() { upgraded <- node.tryDirectUpgrade(peerID, time.Second) }()
-	awaitDirectWait(t, node, peerID)
-	if inboundAt(t, node, 7, "203.0.113.3:4001") {
-		t.Fatal("the relayed peer's inbound session during an upgrade passed the limit")
-	}
-	if <-upgraded {
-		t.Fatal("the upgrade reached a direct session past the limit")
+	dialed := newRecordedSessionAt(t, [32]byte{8}, [32]byte{8}, net.TCPAddrFromAddrPort(netip.MustParseAddrPort("203.0.113.4:4001")))
+	if !node.registerPeerFrom(dialed.session, true, originDialTCP) {
+		t.Fatal("a session this node dialed itself was refused")
 	}
 }
 
