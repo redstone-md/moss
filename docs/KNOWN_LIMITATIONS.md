@@ -41,9 +41,10 @@ This document exists to keep repository claims aligned with current runtime beha
   relay upgrades dial no more into a full subnet. A node that serves no one
   refuses an inbound or hole punched session past it, a contact's included
   unless the application asked for that contact (`ConnectToPeer`). Anchors,
-  explicit targets and dials to static peers or by `Connect` are not
-  limited. A node that consents to onion relaying, is a supernode or is
-  publicly reachable accepts any number.
+  explicit targets, the relays a node reaches for its own onion routes and
+  rendezvous, and dials to static peers or by `Connect` are not limited.
+  A node that consents to onion relaying, is a supernode or is publicly
+  reachable accepts any number.
 - Relayed sessions show no address of their own and are not counted: only
   the cap on relayed peers bounds them.
 - It raises the cost of crowding a node's neighborhood; it does not stop a

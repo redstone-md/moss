@@ -150,7 +150,7 @@ func (n *Node) openOnionRendezvous(opts OnionRendezvousOptions, timeout time.Dur
 		return "", fmt.Errorf("%w: no consenting relay to wait at", ErrOnionNoRoute)
 	}
 	for _, relay := range candidates[:min(len(candidates), onionRendezvousAttempts)] {
-		if time.Until(deadline) <= 0 || !n.tryDirectConnect(relay, time.Until(deadline)) {
+		if time.Until(deadline) <= 0 || !n.reachOwnRelay(relay, time.Until(deadline)) {
 			continue
 		}
 		rendezvous, err := newOnionRendezvous(relay)

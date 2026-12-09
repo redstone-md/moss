@@ -98,7 +98,7 @@ func (n *Node) confirmOnionRoute(route *onionRoute, timeout time.Duration) error
 		timeout = n.config.HandshakeTimeout()
 	}
 	deadline := time.Now().Add(timeout)
-	if !n.tryDirectConnect(route.relays[0], timeout) {
+	if !n.reachOwnRelay(route.relays[0], timeout) {
 		return &OnionHopError{Hop: 1, Relays: len(route.relays), Reason: OnionHopUnreachable}
 	}
 	n.preferOnionStream(route.relays[0], time.Until(deadline))

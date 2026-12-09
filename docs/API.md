@@ -1186,7 +1186,8 @@ Notes:
   together, and a node that serves no one refuses inbound and hole punched
   sessions past it; a node that consents to onion relaying, is a supernode
   or is publicly reachable accepts them. Private, loopback and
-  carrier-grade NAT addresses, anchors, `ConnectToPeer` targets and dials
+  carrier-grade NAT addresses, anchors, `ConnectToPeer` targets, the
+  relays a node reaches for its own onion routes and rendezvous, and dials
   to static peers or by `Connect` are not limited, and no existing session
   is closed. See [Known Limitations](KNOWN_LIMITATIONS.md).
 - `onion_relay` (Go `Config.OnionRelay`) is the owner's consent to relay

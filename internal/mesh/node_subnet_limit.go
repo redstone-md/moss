@@ -19,8 +19,9 @@ import (
 //     punch, at the address the peer names.
 //   - Exempt: private, loopback, link-local and carrier-grade NAT addresses
 //     (they belong to no subnet), anchors, explicit targets (ConnectToPeer)
-//     and their sessions, and dials to static peers or by Connect. No
-//     existing session is ever closed.
+//     and the relays of this node's own onion routes and rendezvous while
+//     it reaches them, with their sessions, and dials to static peers or by
+//     Connect. No existing session is ever closed.
 //   - Relayed sessions show no address of their own; relayedPeerCap bounds
 //     them, not this rule.
 
@@ -144,10 +145,32 @@ func (n *Node) subnetRoom(peerID string) bool {
 	return n.subnetRoomLocked(peerID, n.knownPeers[peerID].addr)
 }
 
-// sparedLocked reports whether peerID is spared the subnet limit: an anchor
-// or an explicit target.
+// sparedLocked reports whether peerID is spared the subnet limit: an
+// anchor, an explicit target, or a relay this node is reaching for its own
+// onion route or rendezvous.
 func (n *Node) sparedLocked(peerID string) bool {
-	return n.isAnchor(peerID) || n.explicitTargets[peerID] != nil
+	return n.isAnchor(peerID) || n.explicitTargets[peerID] != nil || n.ownRelays[peerID] > 0
+}
+
+// reachOwnRelay connects to relay, picked for this node's own onion route
+// or rendezvous, sparing it the subnet limit while the attempt runs: the
+// route's own subnet rule chose it. The dial, a hole punch and a relay
+// upgrade toward it all ask sparedLocked.
+func (n *Node) reachOwnRelay(relay string, timeout time.Duration) bool {
+	n.mu.Lock()
+	if n.ownRelays == nil {
+		n.ownRelays = make(map[string]int)
+	}
+	n.ownRelays[relay]++
+	n.mu.Unlock()
+	defer func() {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		if n.ownRelays[relay]--; n.ownRelays[relay] <= 0 {
+			delete(n.ownRelays, relay)
+		}
+	}()
+	return n.tryDirectConnect(relay, timeout)
 }
 
 // admitsLocked is the door a session passes before it takes a slot. An

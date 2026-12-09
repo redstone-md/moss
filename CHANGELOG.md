@@ -62,8 +62,9 @@ resolved them must keep resolving them.
   take most of a client's neighbors. Nodes that relay or can relay (onion
   relay consent, an active supernode, a publicly reachable node) accept
   any number. Private, loopback and carrier-grade NAT addresses, anchors,
-  `ConnectToPeer` targets and dials to static peers or by `Connect` are
-  not limited, and no session is closed. No two relays of an onion route
+  `ConnectToPeer` targets, the relays a node reaches for its own onion
+  routes and rendezvous, and dials to static peers or by `Connect` are not
+  limited, and no session is closed. No two relays of an onion route
   or rendezvous share a subnet; when no such set exists the route fails
   with `ErrOnionNoRoute`, saying it needs relays from distinct subnets.
 
