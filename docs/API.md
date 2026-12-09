@@ -627,9 +627,10 @@ char* Moss_OpenOnionFastRendezvous(MossHandle handle, const char* avoid,
 ```
 
 A caller holding tokens opens its rendezvous with `fast_issuer`, the hex
-key id its tokens carry (and that it pinned when it fetched them): it waits
-at a relay advertising that issuer when one is known, drawn at random among
-those, so the other end can pay for a route that ends there. A relay's
+key id its tokens carry (and that it pinned when it fetched them): it tries
+relays advertising that issuer first, in random order, so the other end can
+pay for a route that ends there. It tries three relays at most: when the
+fast ones it tries fail, it may wait at another relay. A relay's
 claim counts only for that issuer; `Moss_OpenOnionRendezvous`, and with it
 every caller without tokens, gives fast relays no preference. Spent tokens are kept in `spent_path` when
 set, so a restart refuses them too; without it they live in memory.
@@ -926,9 +927,14 @@ Returns a JSON document describing the current node state. Current fields:
   "channels": ["alpha"],
   "nat_type": "unknown",
   "public_key": "hex-encoded-32-byte-key",
-  "supernode_ready": false
+  "supernode_ready": false,
+  "anchor_peer_count": 0
 }
 ```
+
+`anchor_peer_count` counts direct sessions with anchors, consenting relays
+that the pinned fast relay authority (`onion_fast_authority`) certifies; it
+stays 0 on a node that pins none.
 
 ### `Moss_GetPublicKey`
 

@@ -192,6 +192,11 @@ type Node struct {
 	// bootstrapDialFailures grows the retry interval of a single seed addr
 	// past the flat HandshakeTimeout cooldown. See node_dial_budget.go.
 	bootstrapDialFailures map[string]int
+	// contacted holds the peers and addresses this node dialed as a probe
+	// (true until it answers) or held a session with; probedAt is when the
+	// last probe started. See probeLimit.
+	contacted *legTable[bool]
+	probedAt  time.Time
 
 	// announceForwards throttles re-flooding per advertised peer. See
 	// shouldForwardAnnounce.
@@ -387,6 +392,9 @@ type peerConn struct {
 	outbound         bool
 	bootstrap        bool
 	connectedAt      time.Time
+	// probe marks a session an exploration dial opened, until
+	// closeSpentProbes closes it or keeps it as a neighbor. Guarded by n.mu.
+	probe            bool
 	lastRTT          time.Duration
 	relayed          bool
 	meshBlocked      time.Time // peer-wide health exclusion; topic PRUNEs live in pubsub
@@ -543,6 +551,7 @@ type meshInfo struct {
 	DirectPeerCount        int          `json:"direct_peer_count"`
 	RelayedPeerCount       int          `json:"relayed_peer_count"`
 	RelayCapablePeerCount  int          `json:"relay_capable_peer_count"`
+	AnchorPeerCount        int          `json:"anchor_peer_count"`
 	RelaySessionCount      int          `json:"relay_session_count"`
 	RelayRouteCount        int          `json:"relay_route_count"`
 	Channels               []string     `json:"channels"`

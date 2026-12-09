@@ -122,6 +122,7 @@ func NewNodeWithIdentity(meshID string, psk []byte, cfg Config, identity *mcrypt
 		peerDials:             make(map[string]time.Time),
 		peerDialFailures:      make(map[string]int),
 		hostDials:             make(map[string]time.Time),
+		contacted:             newLegTable[bool](contactedLimit),
 		hostDialInFlight:      make(map[string]int),
 		hostDialFailures:      make(map[string]int),
 		announceForwards:      make(map[string]time.Time),
@@ -757,6 +758,7 @@ func (n *Node) MeshInfoJSON() string {
 			Relayed: peer.relayed,
 		})
 	}
+	info.AnchorPeerCount = n.heldLocked(anchorQuota)
 	info.KnownPeerCount = len(n.knownPeers)
 	for _, known := range n.knownPeers {
 		if known.natTrusted && known.relayCapable && known.publicReachable {

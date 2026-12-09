@@ -1,6 +1,7 @@
 package mesh
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
@@ -117,4 +118,95 @@ func TestDiscoveryRelayFallbackStopsOnceWaitingBegins(t *testing.T) {
 	if caller.peerByID(target.localPeerID()) != nil {
 		t.Fatal("a discovery dial added a relayed peer after Waiting began")
 	}
+}
+
+// anchorClient is a fresh node that pins issuer's authority and has met
+// its neighbor goal through one plain neighbor of its own. The neighbor
+// never meets an anchor, so like a foreign node it passes on no onion
+// advert. The anchors and decoys are only addresses discovery handed it,
+// all at once, each later candidate ranking ahead of the ones before it.
+func anchorClient(t *testing.T, o *onionNet, issuer *fastIssuer, candidates ...*Node) *Node {
+	t.Helper()
+	neighbor := o.start(onionNodeSpec{})
+	client := o.start(onionNodeSpec{goal: 1, links: []*Node{neighbor}, authority: issuer.pin()})
+	waitForConnectedPeer(t, client, onionID(neighbor), 10*time.Second)
+	client.mu.RLock()
+	budget := client.discoveryDialBudgetLocked()
+	client.mu.RUnlock()
+	if budget != 0 {
+		t.Fatalf("the client has not met its neighbor goal: budget=%d", budget)
+	}
+	if relays := client.onion.directory.snapshot().relays(func(string, onionAdvert) bool { return false }); len(relays) != 0 {
+		t.Fatalf("the client's neighbor passed on relay adverts: %v", relays)
+	}
+	now := time.Now()
+	client.mu.Lock()
+	for i, candidate := range candidates {
+		client.knownPeers[onionID(candidate)] = loopbackKnownPeer(onionID(candidate), candidate.ListenPort(), now.Add(time.Duration(i)*time.Millisecond))
+	}
+	client.mu.Unlock()
+	return client
+}
+
+// waitForAnchors blocks until node holds a direct session with every one of
+// anchors and its mesh info counts them, on discovery's own dial cadence.
+func waitForAnchors(t *testing.T, node *Node, within time.Duration, anchors ...*Node) {
+	t.Helper()
+	deadline := time.Now().Add(within)
+	for time.Now().Before(deadline) {
+		var info struct {
+			Anchors int `json:"anchor_peer_count"`
+		}
+		if err := json.Unmarshal([]byte(node.MeshInfoJSON()), &info); err != nil {
+			t.Fatalf("mesh info: %v", err)
+		}
+		held := info.Anchors == len(anchors)
+		for _, anchor := range anchors {
+			held = held && node.directPeerConnected(onionID(anchor))
+		}
+		if held {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("the client never held sessions with all %d anchors; info=%s", len(anchors), node.MeshInfoJSON())
+}
+
+func TestFreshClientsReachTwoAnchorsAndCallThroughThem(t *testing.T) {
+	issuer := newFastIssuer(t)
+	o := newOnionNet(t)
+	first := o.start(issuer.relaySpec(t, issuer.certified))
+	second := o.start(issuer.relaySpec(t, issuer.certified, first))
+	decoy := o.start(onionNodeSpec{})
+	caller := anchorClient(t, o, issuer, decoy, first, second)
+	callee := anchorClient(t, o, issuer, decoy, first, second)
+
+	waitForAnchors(t, caller, 30*time.Second, first, second)
+	waitForAnchors(t, callee, 30*time.Second, first, second)
+	toCallee, toCaller := sinkPackets(callee), sinkPackets(caller)
+	r := rendezvousNet{caller: caller, callee: callee}
+	callerAddress, calleeAddress := r.call(t, 2, false)
+	if err := caller.SendOnion(mailboxOf(t, calleeAddress), []byte("ring")); err != nil {
+		t.Fatalf("caller SendOnion: %v", err)
+	}
+	if err := callee.SendOnion(mailboxOf(t, callerAddress), []byte("pick up")); err != nil {
+		t.Fatalf("callee SendOnion: %v", err)
+	}
+	toCallee.waitFor(t, 1)
+	toCaller.waitFor(t, 1)
+}
+
+// Peers that accept an exploration dial and stay must not end the search:
+// one more of them than exploration holds at once stands between the
+// client and the only anchor.
+func TestExplorationOutlastsPeersThatAcceptAndStay(t *testing.T) {
+	issuer := newFastIssuer(t)
+	o := newOnionNet(t)
+	candidates := []*Node{o.start(issuer.relaySpec(t, issuer.certified))}
+	// Learned with the anchor but after it, the decoys rank ahead of it.
+	for range probeLimit + 1 {
+		candidates = append(candidates, o.start(onionNodeSpec{}))
+	}
+	client := anchorClient(t, o, issuer, candidates...)
+	waitForAnchors(t, client, 90*time.Second, candidates[0])
 }

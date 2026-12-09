@@ -430,7 +430,7 @@ func (n *Node) bootstrapSeedTargets() []string {
 	if limit == 0 {
 		return nil
 	}
-	budget := n.discoveryDialBudgetLocked()
+	budget, probing := n.addrDialLimitLocked(now)
 	static := make(map[string]bool, len(n.config.StaticPeers))
 	for _, addr := range n.config.StaticPeers {
 		static[addr] = true
@@ -451,7 +451,7 @@ func (n *Node) bootstrapSeedTargets() []string {
 		if budget <= 0 && !static[addr] {
 			continue
 		}
-		if addr == localAddr || hasPeerAddrLocked(n.peers, addr) {
+		if addr == localAddr || hasPeerAddrLocked(n.peers, addr) || (probing && !static[addr] && n.contactedLocked(addr)) {
 			continue
 		}
 		// A host that already has a live session is served. Its other port
@@ -493,8 +493,7 @@ func (n *Node) bootstrapSeedTargets() []string {
 		}
 		selected = append(selected, addr)
 		budget--
-		n.bootstrapDials[addr] = now
-		n.hostDials[dialHost(addr)] = now
+		n.claimAddrDialLocked(addr, now, probing && !static[addr])
 		if len(selected) == limit {
 			break
 		}

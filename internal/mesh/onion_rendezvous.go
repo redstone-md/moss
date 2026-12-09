@@ -52,9 +52,10 @@ type OnionRendezvousOptions struct {
 	Avoid             string
 	DistinctOperators bool
 	// FastIssuer is the issuer key id of the tokens the caller holds: the
-	// rendezvous then waits at a relay that advertises it redeems them,
-	// drawn at random among those, so a paid route can end there. Without
-	// it, fast relays get no preference.
+	// rendezvous then tries relays that advertise they redeem them first,
+	// in random order, so a paid route can end there; when those fail it
+	// may wait at another (onionRendezvousAttempts bounds the tries).
+	// Without it, fast relays get no preference.
 	FastIssuer []byte
 }
 

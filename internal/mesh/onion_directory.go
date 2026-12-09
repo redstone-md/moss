@@ -122,7 +122,7 @@ func newOnionDirectory() *onionDirectory {
 // learn stores advert when it is newer than what the directory holds and
 // reports whether it did. Comparing issue times signed by the same peer makes
 // a replayed older advert a no-op.
-func (d *onionDirectory) learn(advert onionAdvert) bool {
+func (d *onionDirectory) learn(advert onionAdvert, held map[string]bool) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	current, known := d.adverts[advert.peerID]
@@ -132,12 +132,38 @@ func (d *onionDirectory) learn(advert onionAdvert) bool {
 	if known {
 		d.order = slices.DeleteFunc(d.order, func(id string) bool { return id == advert.peerID })
 	} else if len(d.order) >= onionDirectoryLimit {
-		delete(d.adverts, d.order[0])
-		d.order = d.order[1:]
+		d.evict(held)
 	}
 	d.order = append(d.order, advert.peerID)
 	d.adverts[advert.peerID] = advert
 	return true
+}
+
+// evict drops the least recent advert of a peer not in held, the peers this
+// node holds a session with, so a flood of fresh adverts cannot push out
+// the relays it reaches; the least recent of all when it holds them all.
+func (d *onionDirectory) evict(held map[string]bool) {
+	victim := 0
+	if i := slices.IndexFunc(d.order, func(id string) bool { return !held[id] }); i >= 0 {
+		victim = i
+	}
+	delete(d.adverts, d.order[victim])
+	d.order = slices.Delete(d.order, victim, victim+1)
+}
+
+// full reports whether learning a new peer's advert evicts another.
+func (d *onionDirectory) full() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.order) >= onionDirectoryLimit
+}
+
+// advert is the advert the directory holds for id.
+func (d *onionDirectory) advert(id string) (onionAdvert, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	advert, ok := d.adverts[id]
+	return advert, ok
 }
 
 // onionAdverts is a snapshot of the directory: the adverts it held, by peer
@@ -190,7 +216,7 @@ func (n *Node) signOnionAdvert(relay OnionRelayConfig) onionAdvert {
 // handleOnionAdvert learns a peer's advert and passes it on when it is news.
 func (n *Node) handleOnionAdvert(peer *peerConn, env gossip.Envelope) {
 	advert, ok := onionAdvertFromEnvelope(env, n.onion.fastAuthority)
-	if !ok || advert.peerID == n.localPeerID() || !n.onion.directory.learn(advert) {
+	if !ok || advert.peerID == n.localPeerID() || !n.learnOnionAdvert(advert) {
 		return
 	}
 	exclude := ""
@@ -198,6 +224,22 @@ func (n *Node) handleOnionAdvert(peer *peerConn, env gossip.Envelope) {
 		exclude = peer.id
 	}
 	n.floodOnionAdvert(advert, exclude)
+}
+
+// learnOnionAdvert stores advert and reports whether it was news. A full
+// directory makes room with the advert of a peer this node holds no session
+// with.
+func (n *Node) learnOnionAdvert(advert onionAdvert) bool {
+	var held map[string]bool
+	if n.onion.directory.full() {
+		n.mu.RLock()
+		held = make(map[string]bool, len(n.peers))
+		for id := range n.peers {
+			held[id] = true
+		}
+		n.mu.RUnlock()
+	}
+	return n.onion.directory.learn(advert, held)
 }
 
 func (n *Node) floodOnionAdvert(advert onionAdvert, excludePeerID string) {
