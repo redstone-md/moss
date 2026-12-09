@@ -46,7 +46,9 @@ type Config struct {
 	AnnounceIntervalSec int      `json:"announce_interval_sec,omitempty"`
 	ListenPort          int      `json:"listen_port,omitempty"`
 	MaxPeers            int      `json:"max_peers,omitempty"`
-	StaticPeers         []string `json:"static_peers,omitempty"`
+	// MaxPeersPerSubnet caps the automatic neighbors in one /24 or /48; zero keeps the default, 2.
+	MaxPeersPerSubnet int      `json:"max_peers_per_subnet,omitempty"`
+	StaticPeers       []string `json:"static_peers,omitempty"`
 	// AnonymousRoomCores pins the cores ("host:port") anonymous rooms attach
 	// to. Without it HostAnonymousRoom and JoinAnonymousRoom are refused.
 	AnonymousRoomCores  []string `json:"anonymous_room_cores,omitempty"`
@@ -171,6 +173,7 @@ func (c Config) toMeshConfig() mesh.Config {
 	if c.MaxPeers > 0 {
 		base.MaxPeers = c.MaxPeers
 	}
+	base.MaxPeersPerSubnet = c.MaxPeersPerSubnet
 	if len(c.StaticPeers) > 0 {
 		base.StaticPeers = c.StaticPeers
 	}

@@ -1106,6 +1106,7 @@ Top-level config schema:
   "announce_interval_sec": 120,
   "listen_port": 0,
   "max_peers": 200,
+  "max_peers_per_subnet": 2,
   "static_peers": ["10.0.0.10:41030"],
   "anonymous_room_cores": ["198.51.100.7:41030"],
   "bootstrap_timeout_sec": 3,
@@ -1172,6 +1173,14 @@ Notes:
   known to be public and for loopback test networks, for example a local core
   pinned in `anonymous_room_cores`. A node behind NAT that sets it advertises
   a core nobody can reach.
+- `max_peers_per_subnet` (default 2; Go `Config.MaxPeersPerSubnet`) caps the
+  neighbors in one /24 (IPv4) or /48 (IPv6). Automatic discovery dials no
+  more into a subnet that holds them, sessions and dials in flight
+  together, and a node that serves no one refuses inbound sessions past it;
+  a node that consents to onion relaying, is a supernode or is publicly
+  reachable accepts them. Private, loopback and carrier-grade NAT addresses,
+  anchors, static peers and explicit dials are not limited, and no existing
+  session is closed. See [Known Limitations](KNOWN_LIMITATIONS.md).
 - `onion_relay` (Go `Config.OnionRelay`) is the owner's consent to relay
   other people's onion traffic, off when omitted; see
   [Onion Routes](#onion-routes)

@@ -69,7 +69,12 @@ type Config struct {
 	AnnounceJitterSec   int      `json:"announce_jitter_sec"`
 	ListenPort          int      `json:"listen_port"`
 	MaxPeers            int      `json:"max_peers"`
-	StaticPeers         []string `json:"static_peers"`
+	// MaxPeersPerSubnet caps the neighbors in one /24 (IPv4) or /48 (IPv6)
+	// that automatic discovery dials and, on a node that serves no one,
+	// that inbound admission accepts; zero means the default, 2. Private and
+	// loopback addresses and anchors are not counted.
+	MaxPeersPerSubnet int      `json:"max_peers_per_subnet"`
+	StaticPeers       []string `json:"static_peers"`
 	// AnonymousRoomCores pins the cores ("host:port") anonymous rooms attach
 	// to; nothing learned from the network is ever used instead. Anyone can
 	// announce itself as a core with an id next to a room's record key, so
@@ -438,6 +443,13 @@ func (c *Config) obfsPadMax() int {
 		return 256
 	}
 	return c.ObfsPadMax
+}
+
+func (c *Config) maxPeersPerSubnet() int {
+	if c.MaxPeersPerSubnet <= 0 {
+		return 2
+	}
+	return c.MaxPeersPerSubnet
 }
 
 func (c *Config) peerCacheMax() int {

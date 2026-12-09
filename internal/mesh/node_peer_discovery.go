@@ -115,11 +115,6 @@ func (n *Node) discoveredPeerTargets() []discoveredPeerTarget {
 		}
 		return candidates[i].peerID < candidates[j].peerID
 	})
-	// One host, one slot: the ranking decides which record represents each
-	// host, and the surplus records of the same machine — the dead-port
-	// litter — stop competing with different hosts for the pass's slots.
-	candidates = dedupeDiscoveredTargetsPerHost(candidates)
-
 	n.mu.Lock()
 	// Selection under the write lock: the relay deficit and free slot count
 	// are read against the same snapshot the in-flight markers are written
@@ -147,28 +142,6 @@ func (n *Node) discoveredPeerTargets() []discoveredPeerTarget {
 	}
 	n.mu.Unlock()
 	return picked
-}
-
-// dedupeDiscoveredTargetsPerHost keeps, per host, only the first target of
-// the ordered candidate list — the ranking's own choice of representative.
-// A host running many peer records must not turn "DOut slots per pass" into
-// "DOut dials into one machine", which is how a dead litter host ate the
-// whole fleet budget.
-func dedupeDiscoveredTargetsPerHost(ordered []discoveredPeerTarget) []discoveredPeerTarget {
-	if len(ordered) <= 1 {
-		return ordered
-	}
-	seen := make(map[string]struct{}, len(ordered))
-	deduped := make([]discoveredPeerTarget, 0, len(ordered))
-	for _, target := range ordered {
-		host := dialHost(target.addr)
-		if _, ok := seen[host]; ok {
-			continue
-		}
-		seen[host] = struct{}{}
-		deduped = append(deduped, target)
-	}
-	return deduped
 }
 
 // ---- known-peers directory bounding ----
@@ -277,11 +250,11 @@ func (n *Node) removeKnownPeerLocked(peerID string) {
 	delete(n.announceForwards, peerID)
 }
 
-// selectDialTargets takes up to limit targets for ordinary growth from the
-// ordered candidate list: bootstrap and plain candidates in ranking order,
-// then relay-capable ones in what remains, since the relay quota already
-// keeps enough of those.
-func selectDialTargets(targets []discoveredPeerTarget, limit int) []discoveredPeerTarget {
+// selectDialTargets takes up to limit targets that fit for ordinary growth
+// from the ordered candidate list: bootstrap and plain candidates in ranking
+// order, then relay-capable ones in what remains, since the relay quota
+// already keeps enough of those.
+func selectDialTargets(targets []discoveredPeerTarget, limit int, fits func(discoveredPeerTarget) bool) []discoveredPeerTarget {
 	if limit <= 0 {
 		return nil
 	}
@@ -293,15 +266,17 @@ func selectDialTargets(targets []discoveredPeerTarget, limit int) []discoveredPe
 		}
 		if target.info.relayCapable && !target.info.bootstrap {
 			skipped = append(skipped, target)
-			continue
+		} else if fits(target) {
+			selected = append(selected, target)
 		}
-		selected = append(selected, target)
 	}
 	for _, target := range skipped {
 		if len(selected) == limit {
 			break
 		}
-		selected = append(selected, target)
+		if fits(target) {
+			selected = append(selected, target)
+		}
 	}
 	return selected
 }

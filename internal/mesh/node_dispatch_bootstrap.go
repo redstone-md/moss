@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"sort"
 	"strconv"
 	"sync/atomic"
@@ -483,9 +484,11 @@ func (n *Node) bootstrapSeedTargets() []string {
 	}
 
 	sort.Strings(targets)
-	// One host, one seed per pass: the sorted list keeps the first addr of
-	// each host, so a 41-port litter takes a single slot.
-	targets = firstAddrPerHost(targets)
+	// One host, one seed per pass, and a subnet's limit at most: the sorted
+	// list keeps the first addrs of each, so a 41-port litter takes a single
+	// slot. Configured static peers are spared the subnet limit.
+	spread := n.dialSpreadLocked(now)
+	targets = slices.DeleteFunc(targets, func(addr string) bool { return !spread.take(addr, static[addr]) })
 	selected := make([]string, 0, min(len(targets), limit))
 	for _, addr := range targets {
 		if budget <= 0 && !static[addr] {
@@ -499,26 +502,6 @@ func (n *Node) bootstrapSeedTargets() []string {
 		}
 	}
 	return selected
-}
-
-// firstAddrPerHost keeps the first address of each host in an ordered list,
-// so one machine takes at most one dial slot per pass however many port
-// records the trackers returned for it.
-func firstAddrPerHost(ordered []string) []string {
-	if len(ordered) <= 1 {
-		return ordered
-	}
-	seen := make(map[string]struct{}, len(ordered))
-	kept := ordered[:0]
-	for _, addr := range ordered {
-		host := dialHost(addr)
-		if _, ok := seen[host]; ok {
-			continue
-		}
-		seen[host] = struct{}{}
-		kept = append(kept, addr)
-	}
-	return kept
 }
 
 // hasPeerAddr reports whether a live session sits at addr — the dial path's

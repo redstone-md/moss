@@ -33,6 +33,22 @@ This document exists to keep repository claims aligned with current runtime beha
   of topic mesh formation for that window, and GRAFT retries to ANY peer
   are throttled to once per 30s per channel.
 
+### Neighbor subnets
+
+- A node keeps at most `max_peers_per_subnet` (2) neighbors in one /24 or
+  /48. The limit counts sessions, not people: peers behind one ISP NAT or
+  one carrier's /24 share it. A node that serves no one refuses an inbound
+  session past it, a contact's inbound dial included; its own dials to a
+  contact are not limited. A node that consents to onion relaying, is a
+  supernode or is publicly reachable accepts any number.
+- It raises the cost of crowding a node's neighborhood; it does not stop a
+  party with addresses in many subnets, and IPv6 /48s are cheap.
+- An anchor is recognised by its advert. Until that advert arrives an
+  anchor's inbound session counts against its subnet.
+- A dial counts against its subnet while it is in flight and for one
+  handshake timeout after it starts or fails, so a subnet whose dials fail
+  is dialed a little less often.
+
 ### Publish and delivery semantics
 
 - `Moss_Publish` returning `MOSS_OK` means the envelope was accepted and

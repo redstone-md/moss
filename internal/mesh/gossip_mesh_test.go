@@ -305,12 +305,18 @@ func newRecordedSession(t *testing.T) *recordedSession {
 
 func newRecordedSessionForPeer(t *testing.T, remoteID, remoteKey [32]byte) *recordedSession {
 	t.Helper()
+	return newRecordedSessionAt(t, remoteID, remoteKey, &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 41000})
+}
+
+// newRecordedSessionAt is a recorded session whose far end sits at remote.
+func newRecordedSessionAt(t *testing.T, remoteID, remoteKey [32]byte, remote net.Addr) *recordedSession {
+	t.Helper()
 	suite := noise.NewCipherSuite(noise.DH25519, noise.CipherChaChaPoly, noise.HashBLAKE2s)
 	var key [32]byte
 	for i := range key {
 		key[i] = byte(i + 1)
 	}
-	carrier := newRecordingCarrier()
+	carrier := newRecordingCarrier(remote)
 	t.Cleanup(func() { _ = carrier.Close() })
 	session, err := transport.NewSession(
 		carrier,
@@ -335,10 +341,11 @@ type recordingCarrier struct {
 	reads  chan []byte
 	closed bool
 	writes int
+	remote net.Addr
 }
 
-func newRecordingCarrier() *recordingCarrier {
-	return &recordingCarrier{reads: make(chan []byte)}
+func newRecordingCarrier(remote net.Addr) *recordingCarrier {
+	return &recordingCarrier{reads: make(chan []byte), remote: remote}
 }
 
 func (c *recordingCarrier) WritePacket([]byte) error {
@@ -357,7 +364,7 @@ func (c *recordingCarrier) ReadPacket() ([]byte, error) {
 }
 
 func (c *recordingCarrier) RemoteAddr() net.Addr {
-	return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 41000}
+	return c.remote
 }
 
 func (c *recordingCarrier) Close() error {
