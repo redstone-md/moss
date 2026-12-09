@@ -469,9 +469,8 @@ func (n *Node) kickTargets(peers []string) []string {
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	limit := n.discoveryDialBudgetLocked()
-	explore := n.exploreAddrsLocked(limit, now)
-	if limit <= 0 && !explore {
+	limit, probing := n.addrDialLimitLocked(now)
+	if limit <= 0 {
 		// No discovery demand or capacity: do not charge a host failure.
 		return nil
 	}
@@ -482,7 +481,7 @@ func (n *Node) kickTargets(peers []string) []string {
 		if addr == "" {
 			continue
 		}
-		if hasPeerAddrLocked(n.peers, addr) {
+		if hasPeerAddrLocked(n.peers, addr) || (probing && n.contactedLocked(addr)) {
 			continue
 		}
 		// Host-level skip, same reasoning as the seed pass: a masq host
@@ -507,19 +506,10 @@ func (n *Node) kickTargets(peers []string) []string {
 		if n.hostInBackoffLocked(host, cooldown, now) {
 			continue
 		}
-		if len(kicked) >= limit {
-			// Past the ordinary slots, only an address never held may take
-			// the exploration dial.
-			if n.exploredLocked(addr) {
-				continue
-			}
-			explore = !n.takeExplorationLocked(now)
-		}
 		seenHosts[host] = struct{}{}
-		n.bootstrapDials[addr] = now
-		n.hostDials[host] = now
+		n.claimAddrDialLocked(addr, now, probing)
 		kicked = append(kicked, addr)
-		if len(kicked) >= limit && !explore {
+		if len(kicked) >= limit {
 			break
 		}
 	}
@@ -864,7 +854,7 @@ func (n *Node) registerPeerFromPacket(ctx context.Context, session *transport.Se
 		knownAddr = current.addr
 	}
 	n.peers[peerID] = peer
-	n.noteExploredLocked(peerID, addr)
+	peer.probe = n.noteContactLocked(peerID, addr, outbound)
 	n.notifyDirectPeerLocked(peerID)
 	n.emitSessionOpen(peer)
 	// A session at this addr — inbound dial, outbound masq, UDP punch, any

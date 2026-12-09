@@ -9,17 +9,35 @@ Automatic known-peer discovery, immediate tracker kicks and seed retries now
 share a working goal derived from `max(DHigh, D, DOut, 1)` (12 by default).
 Existing direct and relayed neighbors count toward it. Discovery replenishes
 lost neighbors and reserves demand for `DOut` direct outbound connections, subject
-to available eligible peers and the existing hard capacity. Known capable relays can fill a relay deficit
-after the working goal is reached; unrelated plain candidates cannot use those
-repair slots. Capable-relay repair may initiate despite public-peer ID ordering:
-the remote relay can already have met its own goal and never dial us. Ordinary
-peers keep glare avoidance. Candidate ranking, host backoff and dial batch size
-remain intact.
+to available eligible peers and the existing hard capacity. Candidate ranking,
+host backoff and dial batch size remain intact.
+
+Beyond the goal, discovery keeps repair quotas: a few direct sessions with a
+kind of neighbor, whatever the neighbor count. The relay quota keeps two
+relay-capable peers for the relay fallback. On a node that pins a fast relay
+authority, the anchor quota keeps two anchors, consenting relays that authority
+certifies, for onion rendezvous; an anchor is recognised by the certificate in
+the advert it sends right after the handshake. A deficit takes the best known
+candidates of its kind first, filling the slots ordinary growth would use and
+past the goal when growth has none; plain candidates cannot use those repair
+slots. Repairs may initiate despite public-peer ID ordering: the remote peer
+can already have met its own goal and never dial us. Ordinary peers keep glare
+avoidance.
+
+Anchors are known only by their advert, and neighbors of older builds forward
+none, so a node at its goal that knows no anchor it could dial probes. Each
+dial pass (the known-peer pass, the seed pass and tracker kicks share one)
+dials one peer or address the node never contacted, remembered among the last
+1024, whether the dial answered or not. A probe that is no anchor after five
+seconds is closed while the node is past its goal, so at most eight probes are
+open at once and none becomes a permanent session. A full onion directory
+evicts the adverts of peers the node holds no session with first, so a flood of
+fresh adverts cannot hide the anchors it reaches.
 
 The working goal is not a hard connection cap. Manual/retained contacts,
 topic-provider lookup, configured static peers, LAN discovery and inbound
 admission retain their existing paths and hard limits. No existing connection
-is disconnected to meet the goal. Inbound traffic, concurrent attempts and
+is disconnected to meet the goal; only probes are closed. Inbound traffic, concurrent attempts and
 explicit application demand can therefore leave more than 12 peers connected.
 MaxPeers, directory capacity, wire/FFI contracts and timers are unchanged.
 

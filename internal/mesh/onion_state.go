@@ -212,9 +212,14 @@ func newLegTable[V any](limit int) *legTable[V] {
 	return &legTable[V]{entries: make(map[string]V), limit: limit}
 }
 
+// put stores value for id, in place when the table already holds id.
 func (t *legTable[V]) put(id string, value V) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if _, held := t.entries[id]; held {
+		t.entries[id] = value
+		return
+	}
 	if len(t.order) < t.limit {
 		t.order = append(t.order, id)
 	} else {

@@ -926,9 +926,14 @@ Returns a JSON document describing the current node state. Current fields:
   "channels": ["alpha"],
   "nat_type": "unknown",
   "public_key": "hex-encoded-32-byte-key",
-  "supernode_ready": false
+  "supernode_ready": false,
+  "anchor_peer_count": 0
 }
 ```
+
+`anchor_peer_count` counts direct sessions with anchors, consenting relays
+that the pinned fast relay authority (`onion_fast_authority`) certifies; it
+stays 0 on a node that pins none.
 
 ### `Moss_GetPublicKey`
 

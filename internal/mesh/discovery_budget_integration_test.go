@@ -121,22 +121,22 @@ func TestDiscoveryRelayFallbackStopsOnceWaitingBegins(t *testing.T) {
 }
 
 // anchorClient is a fresh node that pins issuer's authority and has met
-// its neighbour goal through one plain neighbour of its own. The neighbour
+// its neighbor goal through one plain neighbor of its own. The neighbor
 // never meets an anchor, so like a foreign node it passes on no onion
 // advert. The anchors and decoy are only addresses discovery handed it.
 func anchorClient(t *testing.T, o *onionNet, issuer *fastIssuer, candidates ...*Node) *Node {
 	t.Helper()
-	neighbour := o.start(onionNodeSpec{})
-	client := o.start(onionNodeSpec{goal: 1, links: []*Node{neighbour}, authority: issuer.pin()})
-	waitForConnectedPeer(t, client, onionID(neighbour), 10*time.Second)
+	neighbor := o.start(onionNodeSpec{})
+	client := o.start(onionNodeSpec{goal: 1, links: []*Node{neighbor}, authority: issuer.pin()})
+	waitForConnectedPeer(t, client, onionID(neighbor), 10*time.Second)
 	client.mu.RLock()
 	budget := client.discoveryDialBudgetLocked()
 	client.mu.RUnlock()
 	if budget != 0 {
-		t.Fatalf("the client has not met its neighbour goal: budget=%d", budget)
+		t.Fatalf("the client has not met its neighbor goal: budget=%d", budget)
 	}
 	if relays := client.onion.directory.snapshot().relays(func(string, onionAdvert) bool { return false }); len(relays) != 0 {
-		t.Fatalf("the client's neighbour passed on relay adverts: %v", relays)
+		t.Fatalf("the client's neighbor passed on relay adverts: %v", relays)
 	}
 	for _, candidate := range candidates {
 		injectKnownPeer(client, onionID(candidate), candidate.ListenPort())
@@ -146,14 +146,16 @@ func anchorClient(t *testing.T, o *onionNet, issuer *fastIssuer, candidates ...*
 
 // waitForAnchors blocks until node holds a direct session with every one of
 // anchors and its mesh info counts them, on discovery's own dial cadence.
-func waitForAnchors(t *testing.T, node *Node, anchors ...*Node) {
+func waitForAnchors(t *testing.T, node *Node, within time.Duration, anchors ...*Node) {
 	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
+	deadline := time.Now().Add(within)
 	for time.Now().Before(deadline) {
 		var info struct {
 			Anchors int `json:"anchor_peer_count"`
 		}
-		_ = json.Unmarshal([]byte(node.MeshInfoJSON()), &info)
+		if err := json.Unmarshal([]byte(node.MeshInfoJSON()), &info); err != nil {
+			t.Fatalf("mesh info: %v", err)
+		}
 		held := info.Anchors == len(anchors)
 		for _, anchor := range anchors {
 			held = held && node.directPeerConnected(onionID(anchor))
@@ -163,7 +165,7 @@ func waitForAnchors(t *testing.T, node *Node, anchors ...*Node) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	t.Fatalf("the client never held sessions with both anchors; info=%s", node.MeshInfoJSON())
+	t.Fatalf("the client never held sessions with all %d anchors; info=%s", len(anchors), node.MeshInfoJSON())
 }
 
 func TestFreshClientsReachTwoAnchorsAndCallThroughThem(t *testing.T) {
@@ -175,8 +177,8 @@ func TestFreshClientsReachTwoAnchorsAndCallThroughThem(t *testing.T) {
 	caller := anchorClient(t, o, issuer, decoy, first, second)
 	callee := anchorClient(t, o, issuer, decoy, first, second)
 
-	waitForAnchors(t, caller, first, second)
-	waitForAnchors(t, callee, first, second)
+	waitForAnchors(t, caller, 30*time.Second, first, second)
+	waitForAnchors(t, callee, 30*time.Second, first, second)
 	toCallee, toCaller := sinkPackets(callee), sinkPackets(caller)
 	r := rendezvousNet{caller: caller, callee: callee}
 	callerAddress, calleeAddress := r.call(t, 2, false)
@@ -188,4 +190,20 @@ func TestFreshClientsReachTwoAnchorsAndCallThroughThem(t *testing.T) {
 	}
 	toCallee.waitFor(t, 1)
 	toCaller.waitFor(t, 1)
+}
+
+// Peers that accept an exploration dial and stay must not end the search:
+// one more of them than exploration holds at once stands between the
+// client and the only anchor.
+func TestExplorationOutlastsPeersThatAcceptAndStay(t *testing.T) {
+	issuer := newFastIssuer(t)
+	o := newOnionNet(t)
+	anchor := o.start(issuer.relaySpec(t, issuer.certified))
+	client := anchorClient(t, o, issuer, anchor)
+	// Learned after the anchor, the decoys rank ahead of it.
+	for range 9 {
+		decoy := o.start(onionNodeSpec{})
+		injectKnownPeer(client, onionID(decoy), decoy.ListenPort())
+	}
+	waitForAnchors(t, client, 90*time.Second, anchor)
 }

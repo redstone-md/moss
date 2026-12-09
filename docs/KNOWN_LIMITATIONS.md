@@ -138,13 +138,14 @@ seeing both ends. They are not a mixnet:
   it; a new peer is handed the 24 freshest, and each node keeps 4096. Until a
   withdrawal reaches a sender, it may still pick that relay, which then
   refuses honestly. A node that pins a fast relay authority keeps sessions
-  with two anchors, relays that authority certifies, beyond its neighbour
-  goal, since neighbours of older builds pass on no advert. It dials anchors
-  whose address it knows first; knowing none, it dials one peer it never
-  held a session with per dial pass, up to eight sessions past its goal, so
-  on a network without reachable anchors it keeps those sessions and stops
-  there. A node that pins no authority finds relays only
-  through adverts its neighbours forward.
+  with two anchors, relays that authority certifies, beyond its neighbor
+  goal, since neighbors of older builds pass on no advert. It dials anchors
+  whose address it knows first; knowing none, it probes one peer per dial
+  pass that it never contacted, holds at most eight probes and closes each
+  that is no anchor after five seconds. Each peer is probed once, among the
+  1024 it remembers, so on a network without reachable anchors the search
+  ends when the candidates do. A node that pins no authority finds relays
+  only through adverts its neighbors forward.
 - **Reachability.** The last relay must already hold a session with the
   target or be able to dial it directly (with hole punching). A relay does not
   fall back to the relay path for the next hop, so a target behind a NAT no

@@ -64,7 +64,7 @@ func (n *Node) discoveredPeerTargets() []discoveredPeerTarget {
 	candidates := make([]discoveredPeerTarget, 0, min(len(n.knownPeers), n.config.MaxPeers))
 	if !full {
 		for peerID, info := range n.knownPeers {
-			repair := n.repairs(short, peerID, info, ordinaryBudget)
+			repair := n.repairCandidate(short, peerID, info, ordinaryBudget)
 			if peerID == localID || (ordinaryBudget == 0 && !repair) {
 				continue
 			}

@@ -30,11 +30,11 @@ func TestOnionAdvertRefusesAnotherSpellingOfItsPeerID(t *testing.T) {
 
 func TestOnionDirectoryOffersARefreshedAdvertAmongTheNewest(t *testing.T) {
 	directory := newOnionDirectory()
-	directory.learn(onionAdvert{peerID: "refreshed", issued: 1})
+	directory.learn(onionAdvert{peerID: "refreshed", issued: 1}, nil)
 	for i := range onionAdvertSnapshotCap {
-		directory.learn(onionAdvert{peerID: "other-" + strconv.Itoa(i), issued: 1})
+		directory.learn(onionAdvert{peerID: "other-" + strconv.Itoa(i), issued: 1}, nil)
 	}
-	directory.learn(onionAdvert{peerID: "refreshed", issued: 2})
+	directory.learn(onionAdvert{peerID: "refreshed", issued: 2}, nil)
 
 	newest := directory.newest(onionAdvertSnapshotCap)
 	if len(newest) == 0 || newest[0].peerID != "refreshed" || newest[0].issued != 2 {
@@ -45,7 +45,7 @@ func TestOnionDirectoryOffersARefreshedAdvertAmongTheNewest(t *testing.T) {
 func TestOnionRouteRefusesAHopCountOutOfRange(t *testing.T) {
 	o := newOnionNet(t)
 	sender, target := o.start(onionNodeSpec{}), o.start(onionNodeSpec{})
-	sender.onion.directory.learn(target.onion.localAdvert())
+	sender.onion.directory.learn(target.onion.localAdvert(), nil)
 	for _, hops := range []int{-1, MaxOnionRelays + 1} {
 		err := sender.OpenOnionRoute(onionID(target), OnionRouteOptions{Hops: hops}, time.Second)
 		if !errors.Is(err, ErrOnionNoRoute) {

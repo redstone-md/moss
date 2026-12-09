@@ -192,11 +192,11 @@ type Node struct {
 	// bootstrapDialFailures grows the retry interval of a single seed addr
 	// past the flat HandshakeTimeout cooldown. See node_dial_budget.go.
 	bootstrapDialFailures map[string]int
-	// explored holds the peers and addresses this node held a session with;
-	// exploredAt is when discovery last dialed a candidate for an exploring
-	// repair quota. See node_discovery_budget.go.
-	explored   *legTable[struct{}]
-	exploredAt time.Time
+	// contacted holds the peers and addresses this node dialed as a probe
+	// (true until it answers) or held a session with; probedAt is when the
+	// last probe started. See probeLimit.
+	contacted *legTable[bool]
+	probedAt  time.Time
 
 	// announceForwards throttles re-flooding per advertised peer. See
 	// shouldForwardAnnounce.
@@ -392,6 +392,9 @@ type peerConn struct {
 	outbound         bool
 	bootstrap        bool
 	connectedAt      time.Time
+	// probe marks a session an exploration dial opened, until
+	// closeSpentProbes closes it or keeps it as a neighbor. Guarded by n.mu.
+	probe            bool
 	lastRTT          time.Duration
 	relayed          bool
 	meshBlocked      time.Time // peer-wide health exclusion; topic PRUNEs live in pubsub

@@ -35,7 +35,7 @@ type onionNodeSpec struct {
 	identity *mcrypto.Identity
 	// authority is the fast relay authority the node pins.
 	authority string
-	// goal is the node's discovery neighbour goal; the default when zero.
+	// goal is the node's discovery neighbor goal; the default when zero.
 	goal int
 }
 

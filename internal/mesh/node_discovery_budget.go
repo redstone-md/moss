@@ -54,8 +54,8 @@ func (n *Node) discoveryBatchLimitLocked() int {
 	return max(0, min(batch, n.config.MaxPeers-n.directPeerCountLocked()))
 }
 
-// A repair quota is a kind of neighbour discovery keeps a few direct
-// sessions with whatever the neighbour goal. A deficit takes the best
+// A repair quota is a kind of neighbor discovery keeps a few direct
+// sessions with whatever the neighbor goal. A deficit takes the best
 // candidates of its kind ahead of ordinary growth, in the slots growth would
 // use and past the goal when growth has none, and dials them despite the
 // glare rule: such a peer may have met its own goal and never initiate. A
@@ -64,8 +64,7 @@ type repairQuota struct {
 	want int
 	is   func(n *Node, peerID string, info knownPeer) bool
 	// explore marks a kind known only once its advert arrives after a
-	// handshake: with none known, the deficit dials one candidate per pass
-	// that this node never held a session with.
+	// handshake: with none known, the deficit probes (see probeLimit).
 	explore bool
 }
 
@@ -74,7 +73,7 @@ var (
 	// fast relay authority. The two ends of a call wait at different
 	// relays, and a rendezvous opens reliably only at a relay the node
 	// already holds a session with. Most of the shared network passes no
-	// onion advert on, so a node whose first neighbours are all such peers
+	// onion advert on, so a node whose first neighbors are all such peers
 	// would otherwise never learn of a relay.
 	anchorQuota = repairQuota{want: 2, is: func(n *Node, peerID string, _ knownPeer) bool { return n.isAnchor(peerID) }, explore: true}
 	// relayQuota keeps relay-capable sessions alive for the relay fallback
@@ -118,10 +117,10 @@ func (n *Node) repairingLocked() []repairQuota {
 	return short
 }
 
-// repairs reports whether one of the quotas short of sessions may dial
-// peerID: as one of its kind or, with no ordinary slot to spend, as a
-// candidate an exploring quota may try.
-func (n *Node) repairs(short []repairQuota, peerID string, info knownPeer, ordinary int) bool {
+// repairCandidate reports whether one of the short quotas may dial peerID:
+// as one of its kind or, with no ordinary slot to spend, as the probe of an
+// exploring quota.
+func (n *Node) repairCandidate(short []repairQuota, peerID string, info knownPeer, ordinary int) bool {
 	for _, quota := range short {
 		if quota.is(n, peerID, info) || (quota.explore && ordinary == 0) {
 			return true
@@ -131,21 +130,22 @@ func (n *Node) repairs(short []repairQuota, peerID string, info knownPeer, ordin
 }
 
 // selectDiscoveryTargetsLocked picks a pass's dials: every quota's repairs
-// first, then ordinary growth in the slots they left.
+// and the exploration probe first, then ordinary growth in the slots they
+// left.
 func (n *Node) selectDiscoveryTargetsLocked(candidates []discoveredPeerTarget) []discoveredPeerTarget {
-	var repairs []discoveredPeerTarget
+	var picked, taken []discoveredPeerTarget
 	for _, quota := range n.repairQuotas() {
-		var picked []discoveredPeerTarget
-		picked, candidates = n.takeRepairsLocked(quota, candidates)
-		repairs = append(repairs, picked...)
+		taken, candidates = n.takeRepairsLocked(quota, candidates)
+		picked = append(picked, taken...)
 	}
-	selected := slices.Concat(repairs, selectDialTargets(candidates, n.discoveryDialBudgetLocked()-len(repairs)))
+	taken, candidates = n.takeProbeLocked(candidates, time.Now())
+	picked = append(picked, taken...)
+	selected := slices.Concat(picked, selectDialTargets(candidates, n.discoveryDialBudgetLocked()-len(picked)))
 	return selected[:min(len(selected), n.discoveryBatchLimitLocked())]
 }
 
-// takeRepairsLocked takes quota's deficit out of the ranked candidates: the
-// best of its kind or, for an exploring quota with none of its kind among
-// them, the best candidate never held. It returns them and the rest.
+// takeRepairsLocked takes up to quota's deficit of its kind out of the
+// ranked candidates, the best first. It returns them and the rest.
 func (n *Node) takeRepairsLocked(quota repairQuota, candidates []discoveredPeerTarget) (picked, rest []discoveredPeerTarget) {
 	deficit := n.repairDeficitLocked(quota)
 	if deficit == 0 {
@@ -159,79 +159,42 @@ func (n *Node) takeRepairsLocked(quota repairQuota, candidates []discoveredPeerT
 			rest = append(rest, target)
 		}
 	}
-	if len(picked) > 0 || !quota.explore {
-		return picked, rest
-	}
-	for i, target := range rest {
-		if n.exploredLocked(target.peerID) {
-			continue
-		}
-		if !n.takeExplorationLocked(time.Now()) {
-			break
-		}
-		return []discoveredPeerTarget{target}, append(rest[:i:i], rest[i+1:]...)
-	}
-	return nil, rest
+	return picked, rest
 }
 
-// exploreHeadroom bounds exploration to this many sessions past the
-// neighbour goal, so a node whose quota is out of reach stops growing
-// there. Sessions past it are kept; exploration resumes below it.
-const exploreHeadroom = 8
+// An exploring quota with none of its kind to dial probes: at the neighbor
+// goal, each dial pass dials one candidate this node never contacted, and
+// once the probe's first advert had time to arrive closeSpentProbes closes
+// it unless it is of an exploring kind or the node fell to its goal.
+// Exploration therefore holds at most probeLimit sessions at once and
+// contacts each peer once; it never keeps a probe as a neighbor past the
+// goal.
+const (
+	probeLimit = 8
+	// probeGrace outlasts the advert a peer sends right after the
+	// handshake, and the window in which a closed session reads as a
+	// refusal.
+	probeGrace = 5 * time.Second
+	// exploreSpacing spaces probes. The known-peer and seed passes of one
+	// dial phase run within it, so the phase probes once; a tracker kick
+	// may add one between phases.
+	exploreSpacing = time.Second
+	// contactedLimit bounds the peers and addresses remembered as
+	// contacted; the oldest is forgotten first.
+	contactedLimit = 1024
+)
 
-// exploreSpacing spaces exploration dials. The known-peer and seed passes
-// of one dial phase run within it, so the phase explores once; a tracker
-// kick may add one between phases.
-const exploreSpacing = time.Second
-
-// exploredLimit bounds the peers and addresses remembered as held once; the
-// oldest is forgotten first.
-const exploredLimit = 1024
-
-// noteExploredLocked remembers a peer and the address it came over once it
-// holds a session, so exploration never picks either again.
-func (n *Node) noteExploredLocked(peerID, addr string) {
-	for _, key := range []string{peerID, addr} {
-		if key != "" && !n.exploredLocked(key) {
-			n.explored.put(key, struct{}{})
-		}
-	}
-}
-
-func (n *Node) exploredLocked(key string) bool {
-	_, seen := n.explored.get(key)
-	return seen
-}
-
-// explorationOpenLocked reports whether an exploration dial may start now:
-// none started within exploreSpacing, and the node is under its headroom.
-func (n *Node) explorationOpenLocked(now time.Time) bool {
-	return now.Sub(n.exploredAt) >= exploreSpacing && len(n.peers) < n.discoveryNeighborGoal()+exploreHeadroom
-}
-
-// takeExplorationLocked spends the exploration dial of this pass and
-// reports whether one was left.
-func (n *Node) takeExplorationLocked(now time.Time) bool {
-	if !n.explorationOpenLocked(now) {
-		return false
-	}
-	n.exploredAt = now
-	return true
-}
-
-// exploreAddrsLocked reports whether an address pass, which knows no peer
-// ids, may add an exploration dial beyond its ordinary slots: an exploring
-// quota is short and knows no peer of its kind the known-peer pass could
-// dial now, the pass has a free slot and exploration is open. The pass
-// spends it with takeExplorationLocked on an address exploredLocked does
-// not hold.
-func (n *Node) exploreAddrsLocked(ordinary int, now time.Time) bool {
-	if !n.explorationOpenLocked(now) || ordinary >= n.discoveryBatchLimitLocked() {
+// exploringLocked reports whether this pass may dial a probe: the node is at
+// its neighbor goal, an exploring quota is short and knows no peer of its
+// kind discovery could dial now, no probe started within exploreSpacing,
+// and fewer than probeLimit are open.
+func (n *Node) exploringLocked(now time.Time) bool {
+	if n.discoveryDialBudgetLocked() > 0 || now.Sub(n.probedAt) < exploreSpacing || n.openProbesLocked() >= probeLimit {
 		return false
 	}
 	cooldown := n.discoveryDialCooldown()
-	for _, quota := range n.repairingLocked() {
-		if quota.explore && !n.knowsDialableLocked(quota, cooldown, now) {
+	for _, quota := range n.repairQuotas() {
+		if quota.explore && n.repairDeficitLocked(quota) > 0 && !n.knowsDialableLocked(quota, cooldown, now) {
 			return true
 		}
 	}
@@ -247,19 +210,107 @@ func (n *Node) knowsDialableLocked(quota repairQuota, cooldown time.Duration, no
 	return false
 }
 
-// exploreSeedLocked spends the exploration dial of a seed pass on the first
-// of the sorted spare seeds this node never held, on a host selected does
-// not already take, and returns it; "" when none qualifies.
-func (n *Node) exploreSeedLocked(spare, selected []string, now time.Time) string {
-	taken := make(map[string]bool, len(selected))
-	for _, addr := range selected {
-		taken[dialHost(addr)] = true
-	}
-	for _, addr := range spare {
-		if !taken[dialHost(addr)] && !n.exploredLocked(addr) {
-			n.takeExplorationLocked(now)
-			return addr
+func (n *Node) openProbesLocked() int {
+	count := 0
+	for _, peer := range n.peers {
+		if peer != nil && peer.probe {
+			count++
 		}
 	}
-	return ""
+	return count
+}
+
+// takeProbeLocked takes the best candidate this node never contacted as the
+// pass's probe when it is exploring. It returns it and the rest.
+func (n *Node) takeProbeLocked(candidates []discoveredPeerTarget, now time.Time) (probe, rest []discoveredPeerTarget) {
+	if !n.exploringLocked(now) {
+		return nil, candidates
+	}
+	for i, target := range candidates {
+		if !n.contactedLocked(target.peerID) && !n.contactedLocked(target.addr) {
+			n.probeLocked(now, target.peerID, target.addr)
+			return []discoveredPeerTarget{target}, append(candidates[:i:i], candidates[i+1:]...)
+		}
+	}
+	return nil, candidates
+}
+
+// addrDialLimitLocked is how many dials a tracker kick or seed pass may
+// start: the ordinary budget or, when exploring, one probe that only an
+// address this node never contacted may take.
+func (n *Node) addrDialLimitLocked(now time.Time) (limit int, probing bool) {
+	if budget := n.discoveryDialBudgetLocked(); budget > 0 || !n.exploringLocked(now) {
+		return budget, false
+	}
+	return 1, true
+}
+
+// claimAddrDialLocked notes the dial a tracker kick or seed pass starts at
+// addr, as the pass's probe when probe is set.
+func (n *Node) claimAddrDialLocked(addr string, now time.Time, probe bool) {
+	n.bootstrapDials[addr] = now
+	n.hostDials[dialHost(addr)] = now
+	if probe {
+		n.probeLocked(now, addr)
+	}
+}
+
+// probeLocked notes a probe dial to keys, its peer id and address as known.
+func (n *Node) probeLocked(now time.Time, keys ...string) {
+	n.probedAt = now
+	for _, key := range keys {
+		if key != "" {
+			n.contacted.put(key, true)
+		}
+	}
+}
+
+func (n *Node) contactedLocked(key string) bool {
+	_, seen := n.contacted.get(key)
+	return seen
+}
+
+// noteContactLocked remembers a peer that now holds a session and the
+// address it came over, and reports whether this node dialed it as a probe.
+func (n *Node) noteContactLocked(peerID, addr string, outbound bool) (probe bool) {
+	for _, key := range []string{peerID, addr} {
+		if key == "" {
+			continue
+		}
+		pending, _ := n.contacted.get(key)
+		probe = probe || (outbound && pending)
+		n.contacted.put(key, false)
+	}
+	return probe
+}
+
+// closeSpentProbes closes the probes past their grace that are of no
+// exploring quota's kind while the node is above its neighbor goal; a probe
+// that is one, or that the goal needs, stays as a neighbor.
+func (n *Node) closeSpentProbes(now time.Time) {
+	n.mu.Lock()
+	var spent []*peerConn
+	for peerID, peer := range n.peers {
+		if peer == nil || !peer.probe || now.Sub(peer.connectedAt) < probeGrace {
+			continue
+		}
+		if n.exploredKindLocked(peerID) || len(n.peers)-len(spent) <= n.discoveryNeighborGoal() {
+			peer.probe = false
+			continue
+		}
+		spent = append(spent, peer)
+	}
+	n.mu.Unlock()
+	for _, peer := range spent {
+		peer.closeSession()
+	}
+}
+
+func (n *Node) exploredKindLocked(peerID string) bool {
+	for _, quota := range n.repairQuotas() {
+		if quota.explore && quota.is(n, peerID, n.knownPeers[peerID]) {
+			return true
+		}
+	}
+	return false
 }
