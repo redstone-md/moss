@@ -59,8 +59,12 @@ func (n *Node) confirmAndRegisterUDPPeer(ctx context.Context, session *transport
 	}
 	attempt, _ := ctx.Value(waitingAttemptKey{}).(uint64)
 	remoteID := session.RemoteID()
+	peerID := hex.EncodeToString(remoteID[:])
+	// The door is asked before the confirm answers the far side: a refusal
+	// after it would leave the dialer holding a session nobody reads.
 	n.mu.RLock()
-	allowed := n.started && ctx.Err() == nil && n.waitingAdmissionAllowedLocked(hex.EncodeToString(remoteID[:]), outbound, attempt)
+	allowed := n.started && ctx.Err() == nil && n.waitingAdmissionAllowedLocked(peerID, outbound, attempt) &&
+		n.admitsLocked(peerID, session.RemoteAddr().String(), outbound, origin)
 	n.mu.RUnlock()
 	if !allowed {
 		_ = session.Close()

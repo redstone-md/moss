@@ -447,6 +447,10 @@ replaces any previous route to the peer.
 - `hops` is the relay count, `0` for the default of 2, at most 3. Relays are
   drawn at random from consenting relays, the first one from relays this
   node is already connected to when there is one.
+- No two relays of a route, picked or named, to a node or between
+  rendezvous, are in one /24 (IPv4) or /48 (IPv6), judged by the address
+  this node knows each relay at. Too few relays of distinct subnets fail the
+  route with `MOSS_ERR_ONION_NO_ROUTE`.
 - A route to a node id shows the sender that id, which any node can dial.
   Two ends that must stay hidden from each other meet at rendezvous instead
   (below).
@@ -539,13 +543,16 @@ int32_t Moss_OpenOnionRendezvousRoute(MossHandle handle, const char* local,
 `Moss_OpenOnionRendezvous` returns the address to hand over,
 `<mailbox>.<relay>.<key>` in hex, or `NULL` with `Moss_LastError` set; free
 it with `Moss_Free`. `avoid` is the other end's address when it already has
-one: its relay is never chosen, so no relay holds both ends' sessions, and
-with `distinct_operators` set neither is a relay of the same operator.
+one: its relay is never chosen, so no relay holds both ends' sessions, nor,
+when this node knows that relay's address, a relay of its subnet, and with
+`distinct_operators` set neither is a relay of the same operator.
 
 `Moss_OpenOnionRendezvousRoute` builds and confirms the route from `local`
 (an address this node opened) to `remote` over `hops` relays in all (`0` for
-2, at most 3), all of distinct operators when `distinct_operators` is `1`.
-It refuses (`MOSS_ERR_ONION_NO_ROUTE`) when both ends wait at one relay.
+2, at most 3), all of distinct subnets among those whose address this node
+knows, and of distinct operators when `distinct_operators` is `1`. It
+refuses (`MOSS_ERR_ONION_NO_ROUTE`) when both ends wait at one relay or, as
+far as it knows, in one subnet.
 The route is then known by `remote`'s mailbox id, the first field of its
 address: `Moss_SendOnion`, `Moss_OnionRouteRelays`,
 `Moss_CloseOnionRoute` and event 13 use it, and `remote`'s packets arrive
@@ -650,7 +657,8 @@ The relay keeps the operator it was configured with.
 
 The Go API is `OpenOnionRoute(peerID, OnionRouteOptions{Hops, Relays,
 DistinctOperators}, timeout)` (with `DistinctOperators`, named or picked,
-no two relays and the target share an operator), `OpenOnionRendezvous`,
+no two relays and the target share an operator; no two relays ever share a
+subnet), `OpenOnionRendezvous`,
 `OpenOnionRendezvousRoute`, `CloseOnionRendezvous`, `SendOnion`,
 `CloseOnionRoute`, `OnionRouteRelays`, `SetOnionRelay`,
 `OnionRelay`, `Config.OnionRelay` and `Config.OnionFastAuthority`; failures are `*OnionHopError` (with
@@ -1107,6 +1115,7 @@ Top-level config schema:
   "announce_interval_sec": 120,
   "listen_port": 0,
   "max_peers": 200,
+  "max_peers_per_subnet": 2,
   "static_peers": ["10.0.0.10:41030"],
   "anonymous_room_cores": ["198.51.100.7:41030"],
   "bootstrap_timeout_sec": 3,
@@ -1173,6 +1182,16 @@ Notes:
   known to be public and for loopback test networks, for example a local core
   pinned in `anonymous_room_cores`. A node behind NAT that sets it advertises
   a core nobody can reach.
+- `max_peers_per_subnet` (default 2; Go `Config.MaxPeersPerSubnet`) caps the
+  neighbors in one /24 (IPv4) or /48 (IPv6). Automatic discovery dials no
+  more into a subnet that holds them, sessions and dials in flight
+  together, and a node that serves no one refuses inbound and hole punched
+  sessions past it; a node that consents to onion relaying, is a supernode
+  or is publicly reachable accepts them. Private, loopback and
+  carrier-grade NAT addresses, anchors, `ConnectToPeer` targets, the
+  relays a node reaches for its own onion routes and rendezvous, and dials
+  to static peers or by `Connect` are not limited, and no existing session
+  is closed. See [Known Limitations](KNOWN_LIMITATIONS.md).
 - `onion_relay` (Go `Config.OnionRelay`) is the owner's consent to relay
   other people's onion traffic, off when omitted; see
   [Onion Routes](#onion-routes)

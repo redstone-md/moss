@@ -101,6 +101,7 @@ func (n *Node) newAnonymousChild(room string, psk []byte, posture *anonymousPost
 		AnnounceIntervalSec: parent.AnnounceIntervalSec,
 		AnnounceJitterSec:   parent.AnnounceJitterSec,
 		MaxPeers:            anonymousMaxPeers,
+		MaxPeersPerSubnet:   parent.MaxPeersPerSubnet,
 		BootstrapTimeoutSec: parent.BootstrapTimeoutSec,
 		BindInterface:       parent.BindInterface,
 		GossipSub:           parent.GossipSub,

@@ -457,10 +457,10 @@ func (n *Node) bootstrapDialVerdict(addr string, err error) (alive, refused bool
 }
 
 // kickTargets picks the raw announce response's addresses worth an immediate
-// dial: up to DOut of them, at most one per host, none whose host is spacing
-// out from a failed attempt. The kick used to take peers[:DOut] blindly, which
-// is exactly where a dead litter host (41 port records at one IP) monopolised
-// the fleet's dial budget.
+// dial: up to DOut of them, at most one per host and a subnet's limit per
+// subnet, none whose host is spacing out from a failed attempt. The kick
+// used to take peers[:DOut] blindly, which is exactly where a dead litter
+// host (41 port records at one IP) monopolised the fleet's dial budget.
 func (n *Node) kickTargets(peers []string) []string {
 	now := time.Now()
 	cooldown := n.config.HandshakeTimeout()
@@ -475,7 +475,7 @@ func (n *Node) kickTargets(peers []string) []string {
 		return nil
 	}
 	kicked := make([]string, 0, min(len(peers), limit))
-	seenHosts := make(map[string]struct{}, limit)
+	spread := n.dialSpreadLocked(now)
 	liveHosts := liveSessionHostsLocked(n.peers)
 	for _, addr := range peers {
 		if addr == "" {
@@ -499,14 +499,9 @@ func (n *Node) kickTargets(peers []string) []string {
 		if n.bootstrapAddrInBackoffLocked(addr, cooldown, now) {
 			continue
 		}
-		host := dialHost(addr)
-		if _, ok := seenHosts[host]; ok {
+		if n.hostInBackoffLocked(dialHost(addr), cooldown, now) || !spread.take(addr, false) {
 			continue
 		}
-		if n.hostInBackoffLocked(host, cooldown, now) {
-			continue
-		}
-		seenHosts[host] = struct{}{}
 		n.claimAddrDialLocked(addr, now, probing)
 		kicked = append(kicked, addr)
 		if len(kicked) >= limit {
@@ -739,19 +734,13 @@ func (n *Node) registerPeerFromPacket(ctx context.Context, session *transport.Se
 		_ = session.Close()
 		return false
 	}
-	// Allowlist gate: an EMPTY-but-created map is strict (reject-all) while
-	// nil keeps the default open substrate. Checked after the self-loop guard
-	// and before any state is created, so a rejected peer leaves no trace
-	// beyond the counted drop. The gate runs at registration time only; the
-	// revocation path for an already-connected peer is DisallowPeer, which
-	// tears down the live session.
-	if n.allowlist != nil {
-		if _, ok := n.allowlist[peerID]; !ok {
-			n.countInbound("__allowlist_rejected__")
-			n.mu.Unlock()
-			_ = session.Close()
-			return false
-		}
+	// The door (allowlist, subnet limit) is checked after the self-loop
+	// guard and before any state is created, so a refused peer leaves no
+	// trace beyond the counted drop.
+	if !n.admitsLocked(peerID, addr, outbound, origin) {
+		n.mu.Unlock()
+		_ = session.Close()
+		return false
 	}
 	if existing, exists := n.peers[peerID]; exists {
 		if existing.relayed {
@@ -812,7 +801,7 @@ func (n *Node) registerPeerFromPacket(ctx context.Context, session *transport.Se
 		n.mu.Unlock()
 		victim := n.selectOverflowPrunePeerLocked()
 		n.mu.Lock()
-		if !n.started || n.peers[peerID] != replacedPeer || !n.waitingAdmissionAllowedLocked(peerID, outbound, attempt) {
+		if !n.started || n.peers[peerID] != replacedPeer || !n.waitingAdmissionAllowedLocked(peerID, outbound, attempt) || !n.admitsLocked(peerID, addr, outbound, origin) {
 			n.mu.Unlock()
 			_ = session.Close()
 			return false

@@ -131,32 +131,37 @@ func (n *Node) repairCandidate(short []repairQuota, peerID string, info knownPee
 
 // selectDiscoveryTargetsLocked picks a pass's dials: every quota's repairs
 // and the exploration probe first, then ordinary growth in the slots they
-// left. Repairs that fill the batch leave the probe to a later pass.
+// left. Every pick must fit the pass's dial spread (node_subnet_limit.go).
+// Repairs that fill the batch leave the probe to a later pass.
 func (n *Node) selectDiscoveryTargetsLocked(candidates []discoveredPeerTarget) []discoveredPeerTarget {
-	batch := n.discoveryBatchLimitLocked()
+	now, batch := time.Now(), n.discoveryBatchLimitLocked()
+	spread := n.dialSpreadLocked(now)
+	fits := func(target discoveredPeerTarget) bool {
+		return spread.take(target.addr, n.sparedLocked(target.peerID))
+	}
 	var picked, taken []discoveredPeerTarget
 	for _, quota := range n.repairQuotas() {
-		taken, candidates = n.takeRepairsLocked(quota, candidates)
+		taken, candidates = n.takeRepairsLocked(quota, candidates, fits)
 		picked = append(picked, taken...)
 	}
 	if len(picked) < batch {
-		taken, candidates = n.takeProbeLocked(candidates, time.Now())
+		taken, candidates = n.takeProbeLocked(candidates, now, fits)
 		picked = append(picked, taken...)
 	}
-	selected := slices.Concat(picked, selectDialTargets(candidates, n.discoveryDialBudgetLocked()-len(picked)))
+	selected := slices.Concat(picked, selectDialTargets(candidates, n.discoveryDialBudgetLocked()-len(picked), fits))
 	return selected[:min(len(selected), batch)]
 }
 
-// takeRepairsLocked takes up to quota's deficit of its kind out of the
-// ranked candidates, the best first. It returns them and the rest.
-func (n *Node) takeRepairsLocked(quota repairQuota, candidates []discoveredPeerTarget) (picked, rest []discoveredPeerTarget) {
+// takeRepairsLocked takes up to quota's deficit of its kind that fit out of
+// the ranked candidates, the best first. It returns them and the rest.
+func (n *Node) takeRepairsLocked(quota repairQuota, candidates []discoveredPeerTarget, fits func(discoveredPeerTarget) bool) (picked, rest []discoveredPeerTarget) {
 	deficit := n.repairDeficitLocked(quota)
 	if deficit == 0 {
 		return nil, candidates
 	}
 	rest = make([]discoveredPeerTarget, 0, len(candidates))
 	for _, target := range candidates {
-		if len(picked) < deficit && quota.is(n, target.peerID, target.info) {
+		if len(picked) < deficit && quota.is(n, target.peerID, target.info) && fits(target) {
 			picked = append(picked, target)
 		} else {
 			rest = append(rest, target)
@@ -223,14 +228,14 @@ func (n *Node) openProbesLocked() int {
 	return count
 }
 
-// takeProbeLocked takes the best candidate this node never contacted as the
-// pass's probe when it is exploring. It returns it and the rest.
-func (n *Node) takeProbeLocked(candidates []discoveredPeerTarget, now time.Time) (probe, rest []discoveredPeerTarget) {
+// takeProbeLocked takes the best candidate this node never contacted that
+// fits as the pass's probe when it is exploring. It returns it and the rest.
+func (n *Node) takeProbeLocked(candidates []discoveredPeerTarget, now time.Time, fits func(discoveredPeerTarget) bool) (probe, rest []discoveredPeerTarget) {
 	if !n.exploringLocked(now) {
 		return nil, candidates
 	}
 	for i, target := range candidates {
-		if !n.contactedLocked(target.peerID) && !n.contactedLocked(target.addr) {
+		if !n.contactedLocked(target.peerID) && !n.contactedLocked(target.addr) && fits(target) {
 			n.probeLocked(now, target.peerID, target.addr)
 			return []discoveredPeerTarget{target}, append(candidates[:i:i], candidates[i+1:]...)
 		}

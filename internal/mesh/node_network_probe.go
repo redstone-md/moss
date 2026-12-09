@@ -199,6 +199,7 @@ func eligibleForIPColocationPenalty(host string) bool {
 	if err != nil {
 		return false
 	}
+	addr = addr.Unmap()
 	if addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsMulticast() || addr.IsUnspecified() {
 		return false
 	}

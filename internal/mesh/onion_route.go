@@ -98,7 +98,7 @@ func (n *Node) confirmOnionRoute(route *onionRoute, timeout time.Duration) error
 		timeout = n.config.HandshakeTimeout()
 	}
 	deadline := time.Now().Add(timeout)
-	if !n.tryDirectConnect(route.relays[0], timeout) {
+	if !n.reachOwnRelay(route.relays[0], timeout) {
 		return &OnionHopError{Hop: 1, Relays: len(route.relays), Reason: OnionHopUnreachable}
 	}
 	n.preferOnionStream(route.relays[0], time.Until(deadline))
@@ -215,10 +215,8 @@ func (n *Node) buildOnionRoute(target string, opts OnionRouteOptions) (*onionRou
 	if err := n.checkOnionRelays(target, relays); err != nil {
 		return nil, err
 	}
-	if opts.DistinctOperators {
-		if err := directory.checkDistinct(append(slices.Clone(relays), target)); err != nil {
-			return nil, err
-		}
+	if err := n.newRouteSpread(directory, opts.DistinctOperators).check(relays, target); err != nil {
+		return nil, err
 	}
 	return newOnionRoute(directory, target, relays, targetAdvert.Key)
 }
@@ -255,26 +253,18 @@ func (n *Node) checkOnionRelays(target string, relays []string) error {
 // pickOnionRelays draws the relays opts asks for at random. The first is a
 // relay this node is already connected to when there is one, so the
 // sender's address is shown to as few relays as possible; the rest are drawn
-// from all other consenting relays alike. With DistinctOperators none shares
-// an operator with the target or another relay.
+// from all other consenting relays alike, kept apart by a routeSpread.
 func (n *Node) pickOnionRelays(target string, opts OnionRouteOptions, directory onionAdverts) ([]string, error) {
 	hops, err := opts.relayCount()
 	if err != nil {
 		return nil, err
 	}
-	targetOperator := directory.operatorOf(target)
-	candidates := n.consentingRelays(directory, func(id string, advert onionAdvert) bool {
-		return id == target || (opts.DistinctOperators && advert.operatorOf() == targetOperator)
+	spread := n.newRouteSpread(directory, opts.DistinctOperators)
+	spread.hold(target, false)
+	candidates := n.consentingRelays(directory, func(id string, _ onionAdvert) bool {
+		return id == target || spread.clashes(id)
 	})
-	if len(candidates) < hops {
-		return nil, fmt.Errorf("%w: %d consenting relays known, %d needed", ErrOnionNoRoute, len(candidates), hops)
-	}
-	first := candidates[0]
-	rest, err := n.pickMiddleRelays(directory, hops-1, []string{first, target}, opts.DistinctOperators, nil)
-	if err != nil {
-		return nil, err
-	}
-	return append([]string{first}, rest...), nil
+	return spread.pick(candidates, hops)
 }
 
 // onionExit builds the payload route's target opens, signed for it by this

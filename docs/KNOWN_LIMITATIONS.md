@@ -33,6 +33,29 @@ This document exists to keep repository claims aligned with current runtime beha
   of topic mesh formation for that window, and GRAFT retries to ANY peer
   are throttled to once per 30s per channel.
 
+### Neighbor subnets
+
+- A node keeps at most `max_peers_per_subnet` (2) neighbors in one /24 or
+  /48. The limit counts sessions, not people: peers behind one ISP NAT or
+  one carrier's /24 share it. Discovery, tracker seed and kick dials and
+  relay upgrades dial no more into a full subnet. A node that serves no one
+  refuses an inbound or hole punched session past it, a contact's included
+  unless the application asked for that contact (`ConnectToPeer`). Anchors,
+  explicit targets, the relays a node reaches for its own onion routes and
+  rendezvous, and dials to static peers or by `Connect` are not limited;
+  the sessions of anchors and explicit targets take no room in their subnet.
+  A node that consents to onion relaying, is a supernode or is publicly
+  reachable accepts any number.
+- Relayed sessions show no address of their own and are not counted: only
+  the cap on relayed peers bounds them.
+- It raises the cost of crowding a node's neighborhood; it does not stop a
+  party with addresses in many subnets, and IPv6 /48s are cheap.
+- An anchor is recognised by its advert. Until that advert arrives an
+  anchor's inbound session counts against its subnet.
+- A dial counts against its subnet while it is in flight and for one
+  handshake timeout after it starts or fails, so a subnet whose dials fail
+  is dialed a little less often.
+
 ### Publish and delivery semantics
 
 - `Moss_Publish` returning `MOSS_OK` means the envelope was accepted and
@@ -127,6 +150,15 @@ seeing both ends. They are not a mixnet:
 - **Timing.** Packets are forwarded at once, without mixing, delays or cover
   traffic. Someone who watches the first and the last relay, or runs both,
   can match the two ends by timing and volume.
+- **Subnets.** No two relays of a route are in one /24 (IPv4) or /48
+  (IPv6), so one party renting an address block cannot hold both ends of a
+  route. A relay's subnet is judged by the address of this node's session
+  with it, else by the address the relay announced, which is its own word.
+  The rule covers only relays whose address this node knows. Adverts carry
+  no address: a relay it knows only by advert, as the other end's
+  rendezvous relay usually is, is unconstrained, a relay at a private
+  address shares a subnet with none, and a party with addresses in several
+  subnets still gets both ends.
 - **Operators.** A route is of distinct operators only when asked
   (`distinct_operators`), and an operator is what a relay declares
   (`onion_relay.operator`), like Tor's relay family. It keeps honest

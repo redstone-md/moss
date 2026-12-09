@@ -20,15 +20,15 @@ func rankingTestNode(t *testing.T, dOut int) *Node {
 }
 
 // addRankingCandidate registers a selectable candidate. Each peer gets its
-// own host: the dial pass budgets per HOST (one machine, one slot per pass),
-// so a fixture that seats every fake peer on one address is folded to a
-// single candidate by design. The 203.0.113.0/24 range keeps them routable
-// public unicast, not LAN.
+// own host in its own /24: the dial pass budgets per host (one machine, one
+// slot per pass) and per subnet, so a fixture that seats every fake peer on
+// one address or block is folded to a few candidates by design. The
+// 203.0.0.0/16 addresses keep them routable public unicast, not LAN.
 func addRankingCandidate(node *Node, id string, relayCapable bool, host int) {
 	node.mu.Lock()
 	node.knownPeers[id] = knownPeer{
 		id:              id,
-		addr:            fmt.Sprintf("203.0.113.%d:4001", host),
+		addr:            fmt.Sprintf("203.0.%d.1:4001", host),
 		verified:        true,
 		publicReachable: true,
 		natTrusted:      true,

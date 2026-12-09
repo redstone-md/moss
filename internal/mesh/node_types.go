@@ -189,6 +189,9 @@ type Node struct {
 	// attempt is in flight no path may start another at the same machine —
 	// not even after a sibling record's success clears the host backoff.
 	hostDialInFlight map[string]int
+	// ownRelays counts the attempts to reach each relay this node picked
+	// for its own onion route or rendezvous (reachOwnRelay).
+	ownRelays map[string]int
 	// bootstrapDialFailures grows the retry interval of a single seed addr
 	// past the flat HandshakeTimeout cooldown. See node_dial_budget.go.
 	bootstrapDialFailures map[string]int
