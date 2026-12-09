@@ -67,6 +67,16 @@ resolved them must keep resolving them.
   limited, and no session is closed. No two relays of an onion route
   or rendezvous share a subnet; when no such set exists the route fails
   with `ErrOnionNoRoute`, saying it needs relays from distinct subnets.
+- **A host can retire a silent rendezvous relay.** An end keeps waiting at
+  its guard relay, so a call that went silent used to be rebuilt at the
+  same relay. `RetireOnionRendezvous` (FFI `Moss_RetireOnionRendezvous`)
+  closes a rendezvous the node opened and retires its relay: it stops being
+  the guard and goes last among the relays the node's rendezvous wait at
+  for ten minutes. An address the node does not hold is refused with
+  `ErrOnionNoRoute` (`MOSS_ERR_ONION_NO_ROUTE`) and retires nothing;
+  nothing a peer sends retires a relay. Retiring never stops a rendezvous
+  from opening: with every relay retired it waits at the one whose
+  retirement ends soonest.
 
 ### Changed
 - **Mailbox envelopes name their mailbox in its own field.** Mailbox

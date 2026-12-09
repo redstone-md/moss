@@ -183,6 +183,12 @@ seeing both ends. They are not a mixnet:
   relay can punch cannot be reached over an onion route.
 - **Silent loss.** A relay that drops packets without answering is not
   detected; only refusals, limits and unreachable next hops are reported.
+  A host that notices a rendezvous call went silent can retire that
+  rendezvous (`RetireOnionRendezvous`): its relay stops being the end's
+  guard and goes last for a retirement window, so the rebuilt call lands
+  elsewhere when another relay is known. Moss cannot tell whether the
+  relay or the far end went silent, so each retirement redraws the guard
+  on the host's evidence alone.
 - **Replays.** Each node remembers the last 65 536 packets it peeled, in
   memory. An older replay, or any replay after the node restarts (its onion
   key is stable), is processed again: a relay that recorded a packet can
@@ -198,8 +204,15 @@ seeing both ends. They are not a mixnet:
   address, as a Tor guard does. An end keeps its relay across rendezvous
   while the relay qualifies, so a peer cannot redraw it by calling again;
   a peer that runs relays can still wait for an end to land on one of them
-  when its relay goes away. Mailboxes live only as long as the registering
-  session, and a relay holds at most 1024 of them.
+  when its relay goes away or its host retires it. Nothing a peer sends
+  retires a relay, but a peer that goes silent on purpose can lead a host
+  that retires on silence to redraw. A retired relay is demoted, never
+  excluded: with every relay retired an end waits at the one whose window
+  ends soonest, without making it its guard, so a contact that stays
+  silent cannot stop its calls. An end holds at most 16 retired relays;
+  past that the window that ends soonest is dropped. Mailboxes live only
+  as long as the registering session, and a relay holds at most 1024 of
+  them.
 - **UDP carriers.** An onion envelope is about 3 KB. On a datagram session a
   sender or relay moves the next hop to a stream carrier when it can, but
   until then packets ride IP fragments, which some paths drop.
