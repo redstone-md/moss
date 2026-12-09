@@ -30,14 +30,20 @@ func startExplicitTargetNode(t *testing.T, name string, retryMax ...int) *Node {
 
 func injectKnownPeer(node *Node, peerID string, port int) {
 	node.mu.Lock()
-	node.knownPeers[peerID] = knownPeer{
+	node.knownPeers[peerID] = loopbackKnownPeer(peerID, port, time.Now())
+	node.mu.Unlock()
+}
+
+// loopbackKnownPeer is a verified, public record of peerID listening on
+// loopback at port, last seen at seen.
+func loopbackKnownPeer(peerID string, port int, seen time.Time) knownPeer {
+	return knownPeer{
 		id:              peerID,
 		addr:            net.JoinHostPort("127.0.0.1", strconv.Itoa(port)),
 		verified:        true,
 		publicReachable: true,
-		lastSeen:        time.Now(),
+		lastSeen:        seen,
 	}
-	node.mu.Unlock()
 }
 
 func waitForConnectedPeer(t *testing.T, node *Node, peerID string, dur time.Duration) {

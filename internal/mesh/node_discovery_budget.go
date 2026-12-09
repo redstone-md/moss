@@ -132,8 +132,9 @@ func (n *Node) repairCandidate(short []repairQuota, peerID string, info knownPee
 // selectDiscoveryTargetsLocked picks a pass's dials: every quota's repairs
 // and the exploration probe first, then ordinary growth in the slots they
 // left. Every pick must fit the pass's dial spread (node_subnet_limit.go).
+// Repairs that fill the batch leave the probe to a later pass.
 func (n *Node) selectDiscoveryTargetsLocked(candidates []discoveredPeerTarget) []discoveredPeerTarget {
-	now := time.Now()
+	now, batch := time.Now(), n.discoveryBatchLimitLocked()
 	spread := n.dialSpreadLocked(now)
 	fits := func(target discoveredPeerTarget) bool {
 		return spread.take(target.addr, n.sparedLocked(target.peerID))
@@ -143,10 +144,12 @@ func (n *Node) selectDiscoveryTargetsLocked(candidates []discoveredPeerTarget) [
 		taken, candidates = n.takeRepairsLocked(quota, candidates, fits)
 		picked = append(picked, taken...)
 	}
-	taken, candidates = n.takeProbeLocked(candidates, now, fits)
-	picked = append(picked, taken...)
+	if len(picked) < batch {
+		taken, candidates = n.takeProbeLocked(candidates, now, fits)
+		picked = append(picked, taken...)
+	}
 	selected := slices.Concat(picked, selectDialTargets(candidates, n.discoveryDialBudgetLocked()-len(picked), fits))
-	return selected[:min(len(selected), n.discoveryBatchLimitLocked())]
+	return selected[:min(len(selected), batch)]
 }
 
 // takeRepairsLocked takes up to quota's deficit of its kind that fit out of
