@@ -4,7 +4,6 @@ import (
 	"crypto/ed25519"
 	"encoding/binary"
 	"encoding/hex"
-	"fmt"
 	"math/rand/v2"
 	"slices"
 	"strconv"
@@ -311,25 +310,12 @@ func (n *Node) consentingRelays(directory onionAdverts, skip func(id string, adv
 }
 
 // pickMiddleRelays draws count consenting relays other than this node and
-// taken, the hops spread already holds, each kept apart from every hop by
-// spread, and with fastIssuer set only fast relays for its tokens.
-func (n *Node) pickMiddleRelays(spread routeSpread, count int, taken []string, fastIssuer []byte) ([]string, error) {
-	if count == 0 {
-		return nil, nil
-	}
+// taken, the hops spread already holds, that spread keeps apart from every
+// hop, and with fastIssuer set only fast relays for its tokens.
+func (n *Node) pickMiddleRelays(spread *routeSpread, count int, taken []string, fastIssuer []byte) ([]string, error) {
 	local := n.localPeerID()
 	candidates := spread.directory.relays(func(id string, advert onionAdvert) bool {
 		return id == local || slices.Contains(taken, id) || (fastIssuer != nil && !advert.fastFor(fastIssuer))
 	})
-	var picked []string
-	for _, id := range candidates {
-		if spread.clashes(id) {
-			continue
-		}
-		spread.hold(id, true)
-		if picked = append(picked, id); len(picked) == count {
-			return picked, nil
-		}
-	}
-	return nil, fmt.Errorf("%w: %d more consenting relays needed, %d qualify", ErrOnionNoRoute, count, len(picked))
+	return spread.pick(candidates, count)
 }
