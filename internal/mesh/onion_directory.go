@@ -247,12 +247,18 @@ func (n *Node) floodOnionAdvert(advert onionAdvert, excludePeerID string) {
 }
 
 // sendOnionAdverts introduces a new peer to this node's advert and the
-// freshest ones it knows, under the same policy as the peer catalog.
+// freshest ones it knows. Its own advert goes to every peer but a
+// graylisted one: devices of one household share an IP and score below the
+// peer-exchange floor, yet each must learn the relay it holds a session
+// with. The others' adverts follow the peer catalog's policy.
 func (n *Node) sendOnionAdverts(peer *peerConn) {
-	if peer == nil || !n.canSharePeerExchangeWithPeer(peer.id) {
+	if peer == nil || n.isPeerGraylisted(peer.id) {
 		return
 	}
 	n.sendOrEnqueue(peer, n.onion.localAdvert().envelope())
+	if !n.canSharePeerExchangeWithPeer(peer.id) {
+		return
+	}
 	for _, advert := range n.onion.directory.newest(onionAdvertSnapshotCap) {
 		if advert.peerID != peer.id {
 			n.sendOrEnqueue(peer, advert.envelope())

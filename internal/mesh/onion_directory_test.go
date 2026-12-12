@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/redstone-md/moss/internal/gossip"
 )
 
 // signedAs is node's own advert re-signed under peerID, a spelling of
@@ -68,5 +70,41 @@ func TestOnionRelayRefusesAnOperatorPeersWouldDrop(t *testing.T) {
 	}
 	if got := node.OnionRelay().Operator; got != "ops" {
 		t.Fatalf("operator = %q after a refused change, want %q", got, "ops")
+	}
+}
+
+// A household's devices share one public IP, so a relay scores all but the
+// first below the peer-exchange floor. Each still hears the relay's own
+// advert over its session, or it could never wait at that relay; only the
+// relay's snapshot of other adverts stays under the peer-exchange policy.
+func TestOnionRelayTellsEverySessionButAGraylistedOneThatItRelays(t *testing.T) {
+	cases := []struct {
+		name   string
+		score  func(*Node, string)
+		writes int
+	}{
+		{"trusted", func(*Node, string) {}, 2},
+		{"colocated", func(n *Node, id string) { n.scoring.ApplyIPColocationPenalty(id, 2) }, 1},
+		{"graylisted", func(n *Node, id string) { n.scoring.SetApplicationScore(id, 2*gossip.GraylistThreshold) }, 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cfg := isolatedTestConfig("onion-" + t.Name())
+			cfg.OnionRelay = OnionRelayConfig{Enabled: true}
+			relay, err := NewNode("mesh-onion", nil, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			relay.onion.directory.learn(onionAdvert{peerID: "other", issued: 1}, nil)
+			recorded := newRecordedSession(t)
+			device := &peerConn{id: "device", session: recorded.session}
+			c.score(relay, device.id)
+
+			relay.sendOnionAdverts(device)
+
+			if got := recorded.writeCount(); got != c.writes {
+				t.Fatalf("relay sent %d adverts, want %d", got, c.writes)
+			}
+		})
 	}
 }

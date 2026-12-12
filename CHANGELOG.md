@@ -108,6 +108,12 @@ resolved them must keep resolving them.
   self-declared: one party running several untagged relays still counts as
   several operators.
 
+### Fixed
+- **A relay tells every session it relays.** A relay withheld its onion
+  advert from a device scored below the peer-exchange floor, as every device
+  but the first behind one household IP is, so such a device found no relay
+  to wait at and its calls never connected. The relay's own advert now goes
+  to every session but a graylisted one.
 
 ## [0.8.32] - 2026-09-16
 
