@@ -425,7 +425,10 @@ public onion key, that consent and its declared operator
 operator; a longer one fails the node's creation), signed
 by its identity key and stamped with when it was issued, without any
 address. A sender builds routes from
-the adverts it has learned, and a newer advert replaces an older one. Sending
+the adverts it has learned, and a newer advert replaces an older one. A node
+hands its own advert and the freshest relay adverts it knows to every peer
+that opens a session with it, devices sharing one public IP included, and the
+other fresh adverts only to those it shares its peer catalog with. Sending
 and receiving need no consent. A relay without consent answers a packet with
 a refusal instead of forwarding it, and a relay forwards at most
 `onion_relay.max_bandwidth_kbps` KiB/s (256 by default, with one second of

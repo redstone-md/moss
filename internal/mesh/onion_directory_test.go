@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/redstone-md/moss/internal/gossip"
 )
 
 // signedAs is node's own advert re-signed under peerID, a spelling of
@@ -36,7 +38,7 @@ func TestOnionDirectoryOffersARefreshedAdvertAmongTheNewest(t *testing.T) {
 	}
 	directory.learn(onionAdvert{peerID: "refreshed", issued: 2}, nil)
 
-	newest := directory.newest(onionAdvertSnapshotCap)
+	newest := directory.newest(onionAdvertSnapshotCap, func(onionAdvert) bool { return true })
 	if len(newest) == 0 || newest[0].peerID != "refreshed" || newest[0].issued != 2 {
 		t.Fatalf("newest = %v, want the refreshed advert first", newest)
 	}
@@ -68,5 +70,44 @@ func TestOnionRelayRefusesAnOperatorPeersWouldDrop(t *testing.T) {
 	}
 	if got := node.OnionRelay().Operator; got != "ops" {
 		t.Fatalf("operator = %q after a refused change, want %q", got, "ops")
+	}
+}
+
+// A household's devices share one public IP, so a relay scores all but the
+// first below the peer-exchange floor. Each still hears the relay's own
+// advert and the other relays' it knows, or it could not wait at or route
+// through them; the rest of the snapshot stays under the catalog's policy.
+func TestOnionRelayTellsEverySessionButAGraylistedOneWhereToRelay(t *testing.T) {
+	cases := []struct {
+		name    string
+		score   func(*Node, string)
+		adverts int
+	}{
+		{"trusted", func(*Node, string) {}, 4},
+		{"colocated", func(n *Node, id string) { n.scoring.ApplyIPColocationPenalty(id, 2) }, 3},
+		{"graylisted", func(n *Node, id string) { n.scoring.SetApplicationScore(id, 2*gossip.GraylistThreshold) }, 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cfg := isolatedTestConfig("onion-" + t.Name())
+			cfg.OnionRelay = OnionRelayConfig{Enabled: true}
+			relay, err := NewNode("mesh-onion", nil, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			relay.onion.directory.learn(onionAdvert{peerID: "client", issued: 1}, nil)
+			for _, id := range []string{"relay-a", "relay-b"} {
+				relay.onion.directory.learn(onionAdvert{OnionAdvert: gossip.OnionAdvert{Relay: true}, peerID: id, issued: 1}, nil)
+			}
+			recorded := newRecordedSession(t)
+			device := &peerConn{id: "device", session: recorded.session}
+			c.score(relay, device.id)
+
+			relay.sendOnionAdverts(device)
+
+			if got := recorded.writeCount(); got != c.adverts {
+				t.Fatalf("relay sent %d adverts, want %d", got, c.adverts)
+			}
+		})
 	}
 }
