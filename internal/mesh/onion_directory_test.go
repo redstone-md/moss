@@ -38,7 +38,7 @@ func TestOnionDirectoryOffersARefreshedAdvertAmongTheNewest(t *testing.T) {
 	}
 	directory.learn(onionAdvert{peerID: "refreshed", issued: 2}, nil)
 
-	newest := directory.newest(onionAdvertSnapshotCap)
+	newest := directory.newest(onionAdvertSnapshotCap, func(onionAdvert) bool { return true })
 	if len(newest) == 0 || newest[0].peerID != "refreshed" || newest[0].issued != 2 {
 		t.Fatalf("newest = %v, want the refreshed advert first", newest)
 	}
@@ -75,16 +75,16 @@ func TestOnionRelayRefusesAnOperatorPeersWouldDrop(t *testing.T) {
 
 // A household's devices share one public IP, so a relay scores all but the
 // first below the peer-exchange floor. Each still hears the relay's own
-// advert over its session, or it could never wait at that relay; only the
-// relay's snapshot of other adverts stays under the peer-exchange policy.
-func TestOnionRelayTellsEverySessionButAGraylistedOneThatItRelays(t *testing.T) {
+// advert and the other relays' it knows, or it could not wait at or route
+// through them; the rest of the snapshot stays under the catalog's policy.
+func TestOnionRelayTellsEverySessionButAGraylistedOneWhereToRelay(t *testing.T) {
 	cases := []struct {
-		name   string
-		score  func(*Node, string)
-		writes int
+		name    string
+		score   func(*Node, string)
+		adverts int
 	}{
-		{"trusted", func(*Node, string) {}, 2},
-		{"colocated", func(n *Node, id string) { n.scoring.ApplyIPColocationPenalty(id, 2) }, 1},
+		{"trusted", func(*Node, string) {}, 4},
+		{"colocated", func(n *Node, id string) { n.scoring.ApplyIPColocationPenalty(id, 2) }, 3},
 		{"graylisted", func(n *Node, id string) { n.scoring.SetApplicationScore(id, 2*gossip.GraylistThreshold) }, 0},
 	}
 	for _, c := range cases {
@@ -95,15 +95,18 @@ func TestOnionRelayTellsEverySessionButAGraylistedOneThatItRelays(t *testing.T) 
 			if err != nil {
 				t.Fatal(err)
 			}
-			relay.onion.directory.learn(onionAdvert{peerID: "other", issued: 1}, nil)
+			relay.onion.directory.learn(onionAdvert{peerID: "client", issued: 1}, nil)
+			for _, id := range []string{"relay-a", "relay-b"} {
+				relay.onion.directory.learn(onionAdvert{OnionAdvert: gossip.OnionAdvert{Relay: true}, peerID: id, issued: 1}, nil)
+			}
 			recorded := newRecordedSession(t)
 			device := &peerConn{id: "device", session: recorded.session}
 			c.score(relay, device.id)
 
 			relay.sendOnionAdverts(device)
 
-			if got := recorded.writeCount(); got != c.writes {
-				t.Fatalf("relay sent %d adverts, want %d", got, c.writes)
+			if got := recorded.writeCount(); got != c.adverts {
+				t.Fatalf("relay sent %d adverts, want %d", got, c.adverts)
 			}
 		})
 	}

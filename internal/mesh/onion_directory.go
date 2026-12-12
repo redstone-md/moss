@@ -180,14 +180,16 @@ func (d *onionDirectory) snapshot() onionAdverts {
 	return entries
 }
 
-// newest returns up to limit adverts, most recently learned or refreshed
-// first.
-func (d *onionDirectory) newest(limit int) []onionAdvert {
+// newest returns up to limit adverts that keep accepts, most recently
+// learned or refreshed first.
+func (d *onionDirectory) newest(limit int, keep func(onionAdvert) bool) []onionAdvert {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	adverts := make([]onionAdvert, 0, min(limit, len(d.order)))
 	for i := len(d.order) - 1; i >= 0 && len(adverts) < limit; i-- {
-		adverts = append(adverts, d.adverts[d.order[i]])
+		if advert := d.adverts[d.order[i]]; keep(advert) {
+			adverts = append(adverts, advert)
+		}
 	}
 	return adverts
 }
@@ -247,19 +249,19 @@ func (n *Node) floodOnionAdvert(advert onionAdvert, excludePeerID string) {
 }
 
 // sendOnionAdverts introduces a new peer to this node's advert and the
-// freshest ones it knows. Its own advert goes to every peer but a
-// graylisted one: devices of one household share an IP and score below the
-// peer-exchange floor, yet each must learn the relay it holds a session
-// with. The others' adverts follow the peer catalog's policy.
+// freshest ones it knows. Devices of one household share an IP and score
+// below the peer-exchange floor, yet each needs the relays to wait at and
+// route through; adverts carry no address. So every peer but a graylisted
+// one hears this node's advert and the relays', and only a peer the catalog
+// is shared with hears the rest.
 func (n *Node) sendOnionAdverts(peer *peerConn) {
 	if peer == nil || n.isPeerGraylisted(peer.id) {
 		return
 	}
 	n.sendOrEnqueue(peer, n.onion.localAdvert().envelope())
-	if !n.canSharePeerExchangeWithPeer(peer.id) {
-		return
-	}
-	for _, advert := range n.onion.directory.newest(onionAdvertSnapshotCap) {
+	everyone := n.canSharePeerExchangeWithPeer(peer.id)
+	keep := func(advert onionAdvert) bool { return everyone || advert.Relay }
+	for _, advert := range n.onion.directory.newest(onionAdvertSnapshotCap, keep) {
 		if advert.peerID != peer.id {
 			n.sendOrEnqueue(peer, advert.envelope())
 		}
