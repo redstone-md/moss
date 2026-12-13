@@ -37,7 +37,9 @@ func OpenSpentSet(path string) (*SpentSet, error) {
 	if path == "" {
 		return set, nil
 	}
-	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_APPEND, 0o600)
+	// Not O_APPEND: Windows then grants no right to truncate, which load
+	// and save need to cut a torn nonce off. save writes at saved instead.
+	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("open spent tokens: %w", err)
 	}
@@ -85,13 +87,13 @@ func (s *SpentSet) Spend(nonce [nonceSize]byte) bool {
 	return true
 }
 
-// save appends nonce to the file and syncs it. A failed append is cut back
+// save writes nonce after the last whole one and syncs the file. A failed append is cut back
 // to the last whole nonce, so a later one does not land after a torn one.
 func (s *SpentSet) save(nonce [nonceSize]byte) bool {
 	if s.broken {
 		return false
 	}
-	_, err := s.file.Write(nonce[:])
+	_, err := s.file.WriteAt(nonce[:], s.saved)
 	if err == nil {
 		err = s.file.Sync()
 	}

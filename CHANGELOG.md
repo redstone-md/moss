@@ -123,6 +123,11 @@ resolved them must keep resolving them.
   and its calls carried nothing for minutes, until enough sessions had
   brought the relays in by chance. The snapshot of 24 now takes relay
   adverts first and fills what room they leave with the others.
+- **A fast relay on Windows opens its spent tokens after a torn append.**
+  The file was opened for appending, and Windows then refuses to truncate
+  it, so a relay whose last append a crash cut short did not start, and a
+  failed append could not be cut back. The file is opened for plain
+  writing and each nonce is written after the last whole one.
 
 ## [0.8.32] - 2026-09-16
 
