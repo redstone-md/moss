@@ -2,7 +2,6 @@ package mesh
 
 import (
 	"fmt"
-	"slices"
 	"time"
 )
 
@@ -43,30 +42,13 @@ func (n *Node) openOnionRendezvousRoute(local, remote string, opts OnionRouteOpt
 }
 
 func (n *Node) buildRendezvousRoute(local *onionRendezvous, remote rendezvousAddress, opts OnionRouteOptions) (*onionRoute, error) {
-	hops, err := opts.relayCount()
-	if err != nil {
-		return nil, err
-	}
-	ends := []string{local.address.relay, remote.relay}
-	if ends[0] == ends[1] || ends[1] == n.localPeerID() {
-		return nil, fmt.Errorf("%w: both ends wait at relay %s", ErrOnionNoRoute, shortPeerID(ends[1]))
-	}
 	directory := n.onion.directory.snapshot()
-	spread := n.newRouteSpread(directory, opts.DistinctOperators)
-	if err := spread.check(ends, ""); err != nil {
-		return nil, err
-	}
-	issuer := tokensIssuer(opts.Tokens)
-	if len(opts.Tokens) > 0 && issuer == nil {
-		return nil, fmt.Errorf("%w: the tokens name no one issuer", ErrOnionNoRoute)
-	}
-	middle, err := n.pickMiddleRelays(spread, hops-2, ends, issuer)
+	relays, err := n.relayChoice(directory).betweenRendezvous(local.address.relay, remote.relay, opts)
 	if err != nil {
 		return nil, err
 	}
-	relays := slices.Concat(ends[:1], middle, ends[1:])
 	var fast *fastRoute
-	if issuer != nil {
+	if len(opts.Tokens) > 0 {
 		if fast, err = fastRouteThrough(directory, relays, opts.Tokens); err != nil {
 			return nil, err
 		}

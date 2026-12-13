@@ -25,27 +25,12 @@ func (g routeGroup) String() string {
 // node does not know, or whose address is private, shares no subnet, as a
 // relay that declares no operator is an operator of its own.
 type routeSpread struct {
-	node      *Node
+	// subnet is the subnet this node reaches a peer in, "" for none known.
+	subnet    func(id string) string
 	directory onionAdverts
 	distinct  bool
 	// held maps each group on the route to the hop that holds it.
 	held map[routeGroup]string
-}
-
-func (n *Node) newRouteSpread(directory onionAdverts, distinct bool) *routeSpread {
-	return &routeSpread{node: n, directory: directory, distinct: distinct, held: make(map[routeGroup]string)}
-}
-
-// peerSubnet is the subnet of the address this node reaches id at: its
-// direct session's, else the one discovery knows; "" for none.
-func (n *Node) peerSubnet(id string) string {
-	n.mu.RLock()
-	defer n.mu.RUnlock()
-	addr := n.knownPeers[id].addr
-	if peer := n.peers[id]; peer != nil && !peer.relayed {
-		addr = peer.addr
-	}
-	return subnetOf(dialHost(addr))
 }
 
 // groups names what id holds on the route: its subnet as a relay, and its
@@ -53,7 +38,7 @@ func (n *Node) peerSubnet(id string) string {
 func (s *routeSpread) groups(id string, relay bool) []routeGroup {
 	var groups []routeGroup
 	if relay {
-		if subnet := s.node.peerSubnet(id); subnet != "" {
+		if subnet := s.subnet(id); subnet != "" {
 			groups = append(groups, routeGroup{"subnet", subnet})
 		}
 	}
