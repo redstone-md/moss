@@ -111,3 +111,26 @@ func TestOnionRelayTellsEverySessionButAGraylistedOneWhereToRelay(t *testing.T) 
 		})
 	}
 }
+
+// A node shares its catalog with a fresh peer, whose score starts at the
+// floor. The clients it learned of since its relays must not fill the
+// snapshot: without a relay a fresh node can neither wait at a rendezvous
+// nor route to one, and it hears of no relay again until another session.
+func TestOnionSnapshotHandsAFreshPeerRelaysBehindNewerClients(t *testing.T) {
+	o := newOnionNet(t)
+	cfg := isolatedTestConfig(o.network)
+	cfg.OnionRelay = OnionRelayConfig{Enabled: true}
+	relay, err := NewNode("mesh-onion", nil, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := o.start(onionNodeSpec{})
+	hub.onion.directory.learn(relay.onion.localAdvert(), nil)
+	for i := range 2 * onionAdvertSnapshotCap {
+		hub.onion.directory.learn(onionAdvert{peerID: "client-" + strconv.Itoa(i), issued: 1}, nil)
+	}
+
+	fresh := o.start(onionNodeSpec{links: []*Node{hub}})
+
+	waitForOnionKeys(t, fresh, relay)
+}
