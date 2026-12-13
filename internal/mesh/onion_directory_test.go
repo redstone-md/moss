@@ -134,3 +134,28 @@ func TestOnionSnapshotHandsAFreshPeerRelaysBehindNewerClients(t *testing.T) {
 
 	waitForOnionKeys(t, fresh, relay)
 }
+
+// A peer's announcements, onion adverts among them, are charged to one
+// budget of announceBurst, and the peer catalog reaches a new session just
+// before the adverts. The two snapshots together must stay within it, or
+// the peer drops the adverts that come last.
+func TestOnionSnapshotStaysWithinTheAnnounceBudgetOfANewSession(t *testing.T) {
+	cfg := isolatedTestConfig("onion-" + t.Name())
+	node, err := NewNode("mesh-onion", nil, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 * onionAdvertSnapshotCap {
+		id := strconv.Itoa(i)
+		node.onion.directory.learn(onionAdvert{OnionAdvert: gossip.OnionAdvert{Relay: true}, peerID: "relay-" + id, issued: 1}, nil)
+		node.onion.directory.learn(onionAdvert{peerID: "client-" + id, issued: 1}, nil)
+	}
+	recorded := newRecordedSession(t)
+
+	node.sendOnionAdverts(&peerConn{id: "device", session: recorded.session})
+
+	sent, catalog := recorded.writeCount(), 1+snapshotCatalogCap
+	if sent != 1+onionAdvertSnapshotCap || catalog+sent > announceBurst {
+		t.Fatalf("sent %d adverts after a catalog of %d, want %d within a budget of %d", sent, catalog, 1+onionAdvertSnapshotCap, announceBurst)
+	}
+}

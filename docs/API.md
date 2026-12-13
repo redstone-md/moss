@@ -429,8 +429,8 @@ the adverts it has learned, and a newer advert replaces an older one. A node
 hands its own advert and the freshest relay adverts it knows to every peer
 that opens a session with it, devices sharing one public IP included, and the
 other fresh adverts only to those it shares its peer catalog with: at most 24
-relay adverts and, apart from them, at most 24 others, so the clients that
-joined last never hide the relays from a node that just started. Sending
+adverts, relays first and the others in what room they leave, so the clients
+that joined last never hide the relays from a node that just started. Sending
 and receiving need no consent. A relay without consent answers a packet with
 a refusal instead of forwarding it, and a relay forwards at most
 `onion_relay.max_bandwidth_kbps` KiB/s (256 by default, with one second of

@@ -121,8 +121,8 @@ resolved them must keep resolving them.
   session on. On a busy network those were all clients, so a node just
   started knew no relay to wait at and no key for the other end's relay,
   and its calls carried nothing for minutes, until enough sessions had
-  brought the relays in by chance. The snapshot now holds up to 24 relay
-  adverts and, apart from them, up to 24 others.
+  brought the relays in by chance. The snapshot of 24 now takes relay
+  adverts first and fills what room they leave with the others.
 
 ## [0.8.32] - 2026-09-16
 
