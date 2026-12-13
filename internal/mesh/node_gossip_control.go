@@ -22,9 +22,9 @@ import (
 // its back half no matter how healthy the peer was). At the cap an empty
 // queue absorbs any one call whole; a queue that arrived pre-occupied —
 // heartbeat broadcasts ahead of the IWANT — refuses mid-serve, and
-// handleIWant answers that with a bounded deferral, not a loss. The
-// join-time peer-exchange fan-out (~25 envelopes: one self-announce plus
-// up to snapshotCatalogCap catalog entries) fits with room to spare.
+// handleIWant answers that with a bounded deferral, not a loss. A new
+// session's introduction (at most introductionAnnouncements envelopes,
+// plus one GRAFT per local channel) fits an empty queue too.
 //
 // The memory math is the other half: the channel buffer is allocated
 // eagerly with the queue (488B per slot × depth) for EVERY connected peer
