@@ -115,6 +115,19 @@ resolved them must keep resolving them.
   is, so such a device found no relay to wait at and its calls never
   connected. A relay's own advert and the relay adverts it knows now go to
   every session but a graylisted one.
+- **A fresh node hears of relays at its first session.** The snapshot of
+  onion adverts a node hands a new peer held the 24 freshest of any kind
+  for a peer it shares its catalog with, which a peer is from its first
+  session on. On a busy network those were all clients, so a node just
+  started knew no relay to wait at and no key for the other end's relay,
+  and its calls carried nothing for minutes, until enough sessions had
+  brought the relays in by chance. The snapshot of 24 now takes relay
+  adverts first and fills what room they leave with the others.
+- **A fast relay on Windows opens its spent tokens after a torn append.**
+  The file was opened for appending, and Windows then refuses to truncate
+  it, so a relay whose last append a crash cut short did not start, and a
+  failed append could not be cut back. The file is opened for plain
+  writing and each nonce is written after the last whole one.
 
 ## [0.8.32] - 2026-09-16
 

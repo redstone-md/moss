@@ -19,6 +19,8 @@ import (
 const onionDirectoryLimit = 4096
 
 // onionAdvertSnapshotCap bounds the adverts handed to a new peer at once.
+// With the peer catalog sent just before (snapshotCatalogCap) they stay
+// within the announcements a peer accepts in a burst (announceBurst).
 const onionAdvertSnapshotCap = 24
 
 // onionAdvert is a peer's signed statement of its onion role, the
@@ -253,15 +255,20 @@ func (n *Node) floodOnionAdvert(advert onionAdvert, excludePeerID string) {
 // below the peer-exchange floor, yet each needs the relays to wait at and
 // route through; adverts carry no address. So every peer but a graylisted
 // one hears this node's advert and the relays', and only a peer the catalog
-// is shared with hears the rest.
+// is shared with hears the rest. Relays come first and the rest fill what
+// room they leave: the clients that join after a relay must not push it out
+// of the snapshot, since a node hears of a relay only when one of its
+// sessions opens or the relay changes its consent.
 func (n *Node) sendOnionAdverts(peer *peerConn) {
 	if peer == nil || n.isPeerGraylisted(peer.id) {
 		return
 	}
 	n.sendOrEnqueue(peer, n.onion.localAdvert().envelope())
-	everyone := n.canSharePeerExchangeWithPeer(peer.id)
-	keep := func(advert onionAdvert) bool { return everyone || advert.Relay }
-	for _, advert := range n.onion.directory.newest(onionAdvertSnapshotCap, keep) {
+	adverts := n.onion.directory.newest(onionAdvertSnapshotCap, func(advert onionAdvert) bool { return advert.Relay })
+	if room := onionAdvertSnapshotCap - len(adverts); room > 0 && n.canSharePeerExchangeWithPeer(peer.id) {
+		adverts = append(adverts, n.onion.directory.newest(room, func(advert onionAdvert) bool { return !advert.Relay })...)
+	}
+	for _, advert := range adverts {
 		if advert.peerID != peer.id {
 			n.sendOrEnqueue(peer, advert.envelope())
 		}
