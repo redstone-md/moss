@@ -23,8 +23,11 @@ import (
 // queue absorbs any one call whole; a queue that arrived pre-occupied —
 // heartbeat broadcasts ahead of the IWANT — refuses mid-serve, and
 // handleIWant answers that with a bounded deferral, not a loss. A new
-// session's introduction (at most introductionAnnouncements envelopes,
-// plus one GRAFT per local channel) fits an empty queue too.
+// session's introduction is at most introductionAnnouncements envelopes
+// and one GRAFT per local channel, poured while the worker drains: it
+// fits an empty queue whole only up to outboundQueueDepth minus
+// introductionAnnouncements channels, and past that a peer whose writer
+// stalled loses the envelopes sent last.
 //
 // The memory math is the other half: the channel buffer is allocated
 // eagerly with the queue (488B per slot × depth) for EVERY connected peer

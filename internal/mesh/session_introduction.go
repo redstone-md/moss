@@ -106,9 +106,13 @@ func (n *Node) introductionCatalog(peerID string) []gossip.Envelope {
 		return catalog
 	}
 	n.mu.RLock()
+	// Only peers the joiner can dial, and never the joiner itself: neither
+	// may take a place under the cap from a contact it could use.
 	known := make([]knownPeer, 0, len(n.knownPeers))
 	for _, info := range n.knownPeers {
-		known = append(known, info)
+		if info.id != peerID && info.addr != "" {
+			known = append(known, info)
+		}
 	}
 	n.mu.RUnlock()
 	// Freshest first — lastSeen desc, id as the tie-break — so a joiner gets
@@ -124,9 +128,6 @@ func (n *Node) introductionCatalog(peerID string) []gossip.Envelope {
 		known = known[:introductionCatalogCap]
 	}
 	for _, info := range known {
-		if info.id == peerID || info.addr == "" {
-			continue
-		}
 		catalog = append(catalog, n.peerAnnouncementEnvelope(info))
 	}
 	return catalog
@@ -139,15 +140,16 @@ func (n *Node) introductionCatalog(peerID string) []gossip.Envelope {
 // consent. The rest go only to a peer the catalog is shared with.
 func (n *Node) introductionAdverts(peerID string, shared bool) []gossip.Envelope {
 	directory := n.onion.directory
-	known := directory.newest(introductionAdvertCap, func(advert onionAdvert) bool { return advert.Relay })
+	// The peer's own advert takes no place under the cap.
+	relays := func(advert onionAdvert) bool { return advert.Relay && advert.peerID != peerID }
+	rest := func(advert onionAdvert) bool { return !advert.Relay && advert.peerID != peerID }
+	known := directory.newest(introductionAdvertCap, relays)
 	if room := introductionAdvertCap - len(known); room > 0 && shared {
-		known = append(known, directory.newest(room, func(advert onionAdvert) bool { return !advert.Relay })...)
+		known = append(known, directory.newest(room, rest)...)
 	}
 	adverts := []gossip.Envelope{n.onion.localAdvert().envelope()}
 	for _, advert := range known {
-		if advert.peerID != peerID {
-			adverts = append(adverts, advert.envelope())
-		}
+		adverts = append(adverts, advert.envelope())
 	}
 	return adverts
 }

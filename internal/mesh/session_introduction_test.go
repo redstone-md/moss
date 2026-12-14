@@ -188,3 +188,47 @@ func TestIntroduceSendsTheWholeIntroduction(t *testing.T) {
 		t.Fatalf("session received %d envelopes, want the %d of its introduction", got, want)
 	}
 }
+
+// A peer known only through a relay has no address to hand on, and the
+// joiner needs no word of itself. Neither takes a place in the catalog
+// from a contact the joiner could dial.
+func TestIntroductionFillsTheCatalogWithPeersTheJoinerCanDial(t *testing.T) {
+	node := introducingNode(t, false)
+	fillCatalog(node, introductionCatalogCap+1)
+	now := time.Now()
+	node.mu.Lock()
+	for i := range introductionCatalogCap {
+		id := "relayed-" + strconv.Itoa(i)
+		node.knownPeers[id] = knownPeer{id: id, lastSeen: now.Add(time.Minute)}
+	}
+	node.mu.Unlock()
+
+	intro := node.introductionFor(&peerConn{id: "peer-00"})
+
+	names := advertised(intro.catalog)
+	if len(names) != 1+introductionCatalogCap {
+		t.Fatalf("catalog names %d peers, want this node and %d the joiner can dial", len(names), introductionCatalogCap)
+	}
+	for i, name := range names[1:] {
+		if want := fmt.Sprintf("peer-%02d", i+1); name != want {
+			t.Fatalf("catalog entry %d is %q, want %q", i, name, want)
+		}
+	}
+}
+
+// The joiner's own advert, when it is among the newest, takes no place
+// from a relay the joiner has yet to hear of.
+func TestIntroductionFillsTheAdvertsWithOnesTheJoinerLacks(t *testing.T) {
+	node := introducingNode(t, true)
+	fillDirectory(node, introductionAdvertCap)
+
+	intro := node.introductionFor(&peerConn{id: "relay-" + strconv.Itoa(introductionAdvertCap-1)})
+
+	adverts := advertised(intro.adverts)
+	if len(adverts) != 1+introductionAdvertCap {
+		t.Fatalf("introduction carries %d adverts, want %d", len(adverts), 1+introductionAdvertCap)
+	}
+	if last := adverts[len(adverts)-1]; last != "client-"+strconv.Itoa(introductionAdvertCap-1) {
+		t.Fatalf("the place the joiner's own advert left went to %q, want the newest client", last)
+	}
+}
