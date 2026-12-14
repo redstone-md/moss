@@ -111,7 +111,7 @@ resolved them must keep resolving them.
 ### Fixed
 - **`bind_interface` binds dual-stack sockets on macOS and iOS.** The Darwin
   helper set only `IP_BOUND_IF`, which an `AF_INET6` socket refuses, and Go
-  opens `"udp"` and `"tcp"` sockets dual-stack. The DHT socket is one, and a
+  opens a `"udp"` or `"tcp"` wildcard listener dual-stack. The DHT socket is one, and a
   DHT bind failure stops the DHT, so a node with a bypass configured ran
   without it on Apple platforms. The helper now also sets `IPV6_BOUND_IF`
   and fails only when neither option takes. Windows and Linux are unchanged.

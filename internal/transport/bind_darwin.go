@@ -24,10 +24,11 @@ const darwinIPv6BoundIF = 125
 // address family.
 //
 // Each option exists only on its own family: IP_BOUND_IF is refused on an
-// AF_INET6 socket and IPV6_BOUND_IF on an AF_INET one. Go opens "udp" and
-// "tcp" sockets dual-stack, which makes them AF_INET6, so setting only
-// IP_BOUND_IF failed there. That cost the DHT, whose socket is "udp" and
-// whose bind failure stops it. Both are tried and one has to take.
+// AF_INET6 socket and IPV6_BOUND_IF on an AF_INET one. A "udp" or "tcp"
+// socket is AF_INET6 when it listens on the wildcard address (Go makes it
+// dual-stack) or reaches an IPv6 peer, so setting only IP_BOUND_IF failed
+// there. That cost the DHT, which listens on "udp" ":port" and stops when
+// its bind fails. Both are tried and one has to take.
 func applyBindInterface(rc syscall.RawConn, ifIndex int) error {
 	if ifIndex <= 0 {
 		return nil
