@@ -3,6 +3,7 @@
 package transport
 
 import (
+	"errors"
 	"fmt"
 	"syscall"
 
@@ -14,19 +15,34 @@ import (
 // routing table. Defined in <netinet/in.h> as option 25 at IPPROTO_IP.
 const darwinIPBoundIF = 25
 
+// IPV6_BOUND_IF is the same lock for an AF_INET6 socket, option 125 at
+// IPPROTO_IPV6 in <netinet6/in6.h>. A dual-stack socket is AF_INET6, so this
+// is the option that scopes it, IPv4-mapped traffic included.
+const darwinIPv6BoundIF = 125
+
+// applyBindInterface scopes the socket to one interface whatever its
+// address family.
+//
+// Each option exists only on its own family: IP_BOUND_IF is refused on an
+// AF_INET6 socket and IPV6_BOUND_IF on an AF_INET one. Go opens "udp" and
+// "tcp" sockets dual-stack, which makes them AF_INET6, so setting only
+// IP_BOUND_IF failed there. That cost the DHT, whose socket is "udp" and
+// whose bind failure stops it. Both are tried and one has to take.
 func applyBindInterface(rc syscall.RawConn, ifIndex int) error {
 	if ifIndex <= 0 {
 		return nil
 	}
-	var sockErr error
+	var v4Err, v6Err error
 	ctrlErr := rc.Control(func(fd uintptr) {
-		sockErr = unix.SetsockoptInt(int(fd), unix.IPPROTO_IP, darwinIPBoundIF, ifIndex)
+		v4Err = unix.SetsockoptInt(int(fd), unix.IPPROTO_IP, darwinIPBoundIF, ifIndex)
+		v6Err = unix.SetsockoptInt(int(fd), unix.IPPROTO_IPV6, darwinIPv6BoundIF, ifIndex)
 	})
 	if ctrlErr != nil {
 		return fmt.Errorf("bind interface: RawConn.Control: %w", ctrlErr)
 	}
-	if sockErr != nil {
-		return fmt.Errorf("bind interface: setsockopt(IP_BOUND_IF, %d): %w", ifIndex, sockErr)
+	if v4Err != nil && v6Err != nil {
+		return fmt.Errorf("bind interface: setsockopt(IP_BOUND_IF/IPV6_BOUND_IF, %d): %w",
+			ifIndex, errors.Join(v4Err, v6Err))
 	}
 	return nil
 }

@@ -109,6 +109,12 @@ resolved them must keep resolving them.
   several operators.
 
 ### Fixed
+- **`bind_interface` binds dual-stack sockets on macOS and iOS.** The Darwin
+  helper set only `IP_BOUND_IF`, which an `AF_INET6` socket refuses, and Go
+  opens `"udp"` and `"tcp"` sockets dual-stack. The DHT socket is one, and a
+  DHT bind failure stops the DHT, so a node with a bypass configured ran
+  without it on Apple platforms. The helper now also sets `IPV6_BOUND_IF`
+  and fails only when neither option takes. Windows and Linux are unchanged.
 - **A relay tells every session where to relay.** A relay withheld its
   onion advert, and every other one, from a device scored below the
   peer-exchange floor, as every device but the first behind one household IP
