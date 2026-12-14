@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -176,30 +175,11 @@ func (n *Node) CloseOnionRendezvous(address string) {
 	}
 }
 
-// rendezvousRelays lists consenting relays to wait at, best first: the
-// sticky guard, then the rest as consentingRelays orders them. With
-// fastIssuer, relays that advertise they redeem its tokens come first,
-// shuffled among themselves; a relay's fast claim changes nothing else.
-// Relays this node retired go last whatever else they are.
+// rendezvousRelays lists the relays this node may wait at now, best first
+// (relayChoice.toWaitAt).
 func (n *Node) rendezvousRelays(avoid *rendezvousAddress, distinct bool, fastIssuer []byte) []string {
-	directory := n.onion.directory.snapshot()
-	spread := n.newRouteSpread(directory, distinct)
-	if avoid != nil {
-		spread.hold(avoid.relay, true)
-	}
-	ordered := n.consentingRelays(directory, func(id string, _ onionAdvert) bool {
-		return avoid != nil && (id == avoid.relay || spread.clashes(id))
-	})
-	if guard := n.onion.rendezvous.currentGuard(); slices.Contains(ordered, guard) {
-		ordered = slices.Concat([]string{guard}, slices.DeleteFunc(ordered, func(id string) bool { return id == guard }))
-	}
-	if fastIssuer != nil {
-		isFast := func(id string) bool { return directory[id].fastFor(fastIssuer) }
-		fast := slices.DeleteFunc(slices.Clone(ordered), func(id string) bool { return !isFast(id) })
-		shuffleIDs(fast)
-		ordered = slices.Concat(fast, slices.DeleteFunc(ordered, isFast))
-	}
-	return n.onion.rendezvous.demoteRetired(ordered)
+	choice := n.relayChoice(n.onion.directory.snapshot())
+	return choice.toWaitAt(avoid, distinct, fastIssuer, n.onion.rendezvous)
 }
 
 // registerMailbox asks rendezvous's relay to hold its mailbox and waits for

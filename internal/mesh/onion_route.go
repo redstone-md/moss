@@ -205,17 +205,8 @@ func (n *Node) buildOnionRoute(target string, opts OnionRouteOptions) (*onionRou
 	if !ok {
 		return nil, fmt.Errorf("%w: no onion key known for the target", ErrOnionNoRoute)
 	}
-	relays := slices.Clone(opts.Relays)
-	if len(relays) == 0 {
-		var err error
-		if relays, err = n.pickOnionRelays(target, opts, directory); err != nil {
-			return nil, err
-		}
-	}
-	if err := n.checkOnionRelays(target, relays); err != nil {
-		return nil, err
-	}
-	if err := n.newRouteSpread(directory, opts.DistinctOperators).check(relays, target); err != nil {
+	relays, err := n.relayChoice(directory).toNode(target, opts)
+	if err != nil {
 		return nil, err
 	}
 	return newOnionRoute(directory, target, relays, targetAdvert.Key)
@@ -234,37 +225,6 @@ func newOnionRoute(directory onionAdverts, target string, relays []string, targe
 	}
 	route.keys = append(route.keys, targetKey)
 	return route, nil
-}
-
-func (n *Node) checkOnionRelays(target string, relays []string) error {
-	if err := checkRelayCount(len(relays)); err != nil {
-		return err
-	}
-	seen := map[string]bool{n.localPeerID(): true, target: true}
-	for _, relay := range relays {
-		if seen[relay] {
-			return fmt.Errorf("%w: relay %s repeats an end or another relay", ErrOnionNoRoute, shortPeerID(relay))
-		}
-		seen[relay] = true
-	}
-	return nil
-}
-
-// pickOnionRelays draws the relays opts asks for at random. The first is a
-// relay this node is already connected to when there is one, so the
-// sender's address is shown to as few relays as possible; the rest are drawn
-// from all other consenting relays alike, kept apart by a routeSpread.
-func (n *Node) pickOnionRelays(target string, opts OnionRouteOptions, directory onionAdverts) ([]string, error) {
-	hops, err := opts.relayCount()
-	if err != nil {
-		return nil, err
-	}
-	spread := n.newRouteSpread(directory, opts.DistinctOperators)
-	spread.hold(target, false)
-	candidates := n.consentingRelays(directory, func(id string, _ onionAdvert) bool {
-		return id == target || spread.clashes(id)
-	})
-	return spread.pick(candidates, hops)
 }
 
 // onionExit builds the payload route's target opens, signed for it by this

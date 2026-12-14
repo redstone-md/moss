@@ -276,31 +276,3 @@ func (a onionAdverts) operatorOf(id string) string {
 	}
 	return onionAdvert{peerID: id}.operatorOf()
 }
-
-// consentingRelays lists the consenting relays in directory other than
-// this node and those skip names, in random order but relays this node
-// holds a session with first: such a relay learns nothing new from this
-// node's address.
-func (n *Node) consentingRelays(directory onionAdverts, skip func(id string, advert onionAdvert) bool) []string {
-	local := n.localPeerID()
-	var connected, others []string
-	for _, id := range directory.relays(func(id string, advert onionAdvert) bool { return id == local || skip(id, advert) }) {
-		if n.directPeerConnected(id) {
-			connected = append(connected, id)
-		} else {
-			others = append(others, id)
-		}
-	}
-	return slices.Concat(connected, others)
-}
-
-// pickMiddleRelays draws count consenting relays other than this node and
-// taken, the hops spread already holds, that spread keeps apart from every
-// hop, and with fastIssuer set only fast relays for its tokens.
-func (n *Node) pickMiddleRelays(spread *routeSpread, count int, taken []string, fastIssuer []byte) ([]string, error) {
-	local := n.localPeerID()
-	candidates := spread.directory.relays(func(id string, advert onionAdvert) bool {
-		return id == local || slices.Contains(taken, id) || (fastIssuer != nil && !advert.fastFor(fastIssuer))
-	})
-	return spread.pick(candidates, count)
-}
