@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net"
 	"net/netip"
-	"sort"
 	"time"
 
 	"github.com/redstone-md/moss/internal/gossip"
@@ -56,51 +55,6 @@ func (n *Node) sendDirectEnvelopeWire(peer *peerConn, env gossip.Envelope, wire 
 	return peer.session.WritePacket(wire) == nil
 }
 
-// snapshotCatalogCap bounds how much of the directory a joining peer is handed
-// in one shot. The snapshot fires once per new session, but on a 100-peer mesh
-// the full catalog is a hundred announcements back to back on the accept path
-// — the join storm, paid by every node a newcomer attaches to. Two DHigh
-// worth of fresh contacts is enough to bootstrap from (the joiner grafts and
-// gossips for the rest); the cap turns the storm into a bounded burst.
-const snapshotCatalogCap = 24
-
-func (n *Node) sendKnownPeerSnapshot(peer *peerConn) {
-	if peer == nil || !n.canSharePeerExchangeWithPeer(peer.id) {
-		return
-	}
-	n.sendOrEnqueue(peer, n.peerAnnouncementEnvelope(n.localKnownPeer()))
-	if n.restrained() {
-		n.announceLocalSubscriptionsToPeer(peer)
-		return
-	}
-
-	n.mu.RLock()
-	known := make([]knownPeer, 0, len(n.knownPeers))
-	for _, info := range n.knownPeers {
-		known = append(known, info)
-	}
-	n.mu.RUnlock()
-	// Freshest first — lastSeen desc, id as the tie-break — so a joiner gets
-	// the contacts most likely to still be there rather than the first hundred
-	// a map walk happened to yield.
-	sort.Slice(known, func(i, j int) bool {
-		if !known[i].lastSeen.Equal(known[j].lastSeen) {
-			return known[i].lastSeen.After(known[j].lastSeen)
-		}
-		return known[i].id < known[j].id
-	})
-	if len(known) > snapshotCatalogCap {
-		known = known[:snapshotCatalogCap]
-	}
-	for _, info := range known {
-		if info.id == peer.id || info.addr == "" {
-			continue
-		}
-		n.sendOrEnqueue(peer, n.peerAnnouncementEnvelope(info))
-	}
-	n.announceLocalSubscriptionsToPeer(peer)
-}
-
 func (n *Node) announceLocalSubscription(channel string) {
 	if !validChannel(channel) {
 		return
@@ -125,37 +79,6 @@ func (n *Node) announceLocalSubscription(channel string) {
 			n.markMeshGrafted(peer, channel, now)
 		}
 	}
-}
-
-// introduceSelfTo tells a peer that just joined what we are, immediately.
-//
-// Capabilities are never taken from a plain peer-announce — deliberately, since
-// anyone could claim them — so a peer learns we are publicly reachable only from
-// a signed SupernodeAnnounce. refreshSupernodeStatus emits one on a status
-// CHANGE, and reannounceSupernodeStatus re-broadcasts periodically; a peer that
-// joins in between waits for the next tick to find out what it is attached to.
-//
-// The overlay makes that wait expensive: only a peer known to be publicly
-// reachable becomes a routing contact, so until this lands the joiner has an
-// empty table — nobody to look up through and nobody to publish to, and since
-// publishing needs the same table a lookup does, the layer cannot bootstrap at
-// all. Sending it on join costs one envelope and removes the wait.
-func (n *Node) introduceSelfTo(peer *peerConn) {
-	if peer == nil {
-		return
-	}
-	info := n.localKnownPeer()
-	if info.id == "" || info.addr == "" || !info.relayCapable {
-		return // nothing trustworthy to say yet
-	}
-	n.sendOrEnqueue(peer, n.signSupernodeEnvelope(gossip.Envelope{
-		Type:                   gossip.TypeSupernodeAnnounce,
-		AdvertisedPeerID:       info.id,
-		AdvertisedAddr:         info.addr,
-		AdvertisedNATType:      string(info.natType),
-		AdvertisedReachable:    info.publicReachable,
-		AdvertisedRelayCapable: true,
-	}))
 }
 
 func (n *Node) announceLocalSubscriptionsToPeer(peer *peerConn) {
@@ -312,7 +235,7 @@ func sameHostIP(a, b string) bool {
 //
 // The joiner itself is never the audience: it is excluded from the broadcast
 // and receives our self-announce as the first envelope of
-// sendKnownPeerSnapshot regardless. The audience is peers that already hold
+// its introduction regardless. The audience is peers that already hold
 // our entry, so the cooldown costs them one redundant copy per 10s window —
 // the same trade every other announce dedup here makes. The local id is a
 // safe key for the shared table: handleKnownPeerEnvelope refuses

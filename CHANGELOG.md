@@ -123,6 +123,13 @@ resolved them must keep resolving them.
   and its calls carried nothing for minutes, until enough sessions had
   brought the relays in by chance. The snapshot of 24 now takes relay
   adverts first and fills what room they leave with the others.
+- **What a new session is told fills its room with what the peer can use.**
+  The 24 freshest peers of the catalog were taken before those without an
+  address, known only through a relay, and the joiner itself were left
+  out, so a node with many relayed peers named few contacts a newcomer
+  could dial, or none. The joiner's own advert likewise took one of the 24
+  places among the onion adverts. Both are now left out before the 24 are
+  counted.
 - **A fast relay on Windows opens its spent tokens after a torn append.**
   The file was opened for appending, and Windows then refuses to truncate
   it, so a relay whose last append a crash cut short did not start, and a

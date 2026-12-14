@@ -665,7 +665,7 @@ func (n *Node) maintenanceLoop(ctx context.Context) {
 			}
 			// Subscription re-announce: every maintenancePhaseSubsEvery
 			// conn-ticks. Event paths (Subscribe, new-peer join via
-			// sendKnownPeerSnapshot) announce immediately; this is only the
+			// introduce) announce immediately; this is only the
 			// safety net for envelopes lost in flight.
 			if subsPhase++; subsPhase%maintenancePhaseSubsEvery == 0 {
 				n.refreshLocalSubscriptions()
