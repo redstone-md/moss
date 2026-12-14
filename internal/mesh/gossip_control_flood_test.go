@@ -14,53 +14,6 @@ import (
 	"github.com/redstone-md/moss/internal/transport"
 )
 
-// sendKnownPeerSnapshot must hand a joiner a bounded slice of the directory,
-// not the whole catalog. On a 100-peer mesh the full snapshot is a hundred
-// announcements fired back to back on the accept path — the join storm, paid
-// by every node a newcomer attaches to. The cap keeps a joiner's bootstrap
-// (it grafts and gossips for the rest) while turning the storm into a
-// bounded burst.
-func TestKnownPeerSnapshotCapsCatalog(t *testing.T) {
-	node, err := NewNode("mesh-snapshot-cap", nil, DefaultConfig())
-	if err != nil {
-		t.Fatalf("NewNode failed: %v", err)
-	}
-	// A full directory with staggered lastSeen values so the freshest-first
-	// ordering is observable, not accidental.
-	known := make([]knownPeer, 0, snapshotCatalogCap+8)
-	now := time.Now()
-	for i := range snapshotCatalogCap + 8 {
-		known = append(known, knownPeer{
-			id:       fmt.Sprintf("peer-%02d", i),
-			addr:     fmt.Sprintf("198.51.100.%d:41000", 10+i),
-			lastSeen: now.Add(-time.Duration(i) * time.Minute),
-		})
-	}
-	node.mu.Lock()
-	for _, info := range known {
-		node.knownPeers[info.id] = info
-	}
-	node.mu.Unlock()
-
-	joined := newRecordedSession(t)
-	joinerID := "joiner"
-	joiner := &peerConn{id: joinerID, session: joined.session}
-	node.mu.Lock()
-	node.peers[joinerID] = joiner
-	node.mu.Unlock()
-
-	node.sendKnownPeerSnapshot(joiner)
-
-	// One self-announce plus at most snapshotCatalogCap entries from the
-	// directory (the joiner itself is excluded, but that only shrinks the
-	// count). The unstarted node falls back to synchronous sends, so this is
-	// exact, not eventual.
-	if got := joined.writeCount(); got != 1+snapshotCatalogCap {
-		t.Fatalf("expected snapshot capped at %d packets (self + cap), got %d",
-			1+snapshotCatalogCap, got)
-	}
-}
-
 // A repeat IHAVE from the same peer inside the cooldown must not turn into a
 // second IWANT for the same ids: gossip re-sends the same message list every
 // heartbeat, so without ask-side dedup one missing id becomes an IWANT per

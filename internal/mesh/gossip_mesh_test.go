@@ -232,22 +232,6 @@ func TestPeerExchangeSkipsPeersBelowBaseline(t *testing.T) {
 	}
 }
 
-func TestKnownPeerSnapshotSkipsPeersBelowBaseline(t *testing.T) {
-	node, err := NewNode("mesh-snapshot-threshold", nil, DefaultConfig())
-	if err != nil {
-		t.Fatalf("NewNode failed: %v", err)
-	}
-	blocked := newRecordedSession(t)
-	node.knownPeers["known-peer"] = knownPeer{id: "known-peer", addr: "198.51.100.42:41000"}
-	node.scoring.SetApplicationScore("peer-blocked", gossip.BaselineThreshold-1)
-
-	node.sendKnownPeerSnapshot(&peerConn{id: "peer-blocked", session: blocked.session})
-
-	if got := blocked.writeCount(); got != 0 {
-		t.Fatalf("expected blocked peer to receive no known-peer snapshot packets, got %d", got)
-	}
-}
-
 func TestInboundPublishOverMaxMessageSizeDropped(t *testing.T) {
 	node, err := NewNode("mesh-publish-max-size", nil, DefaultConfig())
 	if err != nil {

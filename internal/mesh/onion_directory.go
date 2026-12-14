@@ -18,11 +18,6 @@ import (
 // onionDirectoryLimit bounds how many peers' onion adverts a node keeps.
 const onionDirectoryLimit = 4096
 
-// onionAdvertSnapshotCap bounds the adverts handed to a new peer at once.
-// With the peer catalog sent just before (snapshotCatalogCap) they stay
-// within the announcements a peer accepts in a burst (announceBurst).
-const onionAdvertSnapshotCap = 24
-
 // onionAdvert is a peer's signed statement of its onion role, the
 // gossip.OnionAdvert it floods: the key senders seal its layer for, whether
 // its owner consents to relay, which token issuer it redeems as a fast relay
@@ -248,31 +243,6 @@ func (n *Node) learnOnionAdvert(advert onionAdvert) bool {
 func (n *Node) floodOnionAdvert(advert onionAdvert, excludePeerID string) {
 	key := n.localPeerID() + "|onion|" + advert.peerID
 	n.sendToPeers(n.gossipTargets(key, excludePeerID, n.config.GossipSub.D), advert.envelope())
-}
-
-// sendOnionAdverts introduces a new peer to this node's advert and the
-// freshest ones it knows. Devices of one household share an IP and score
-// below the peer-exchange floor, yet each needs the relays to wait at and
-// route through; adverts carry no address. So every peer but a graylisted
-// one hears this node's advert and the relays', and only a peer the catalog
-// is shared with hears the rest. Relays come first and the rest fill what
-// room they leave: the clients that join after a relay must not push it out
-// of the snapshot, since a node hears of a relay only when one of its
-// sessions opens or the relay changes its consent.
-func (n *Node) sendOnionAdverts(peer *peerConn) {
-	if peer == nil || n.isPeerGraylisted(peer.id) {
-		return
-	}
-	n.sendOrEnqueue(peer, n.onion.localAdvert().envelope())
-	adverts := n.onion.directory.newest(onionAdvertSnapshotCap, func(advert onionAdvert) bool { return advert.Relay })
-	if room := onionAdvertSnapshotCap - len(adverts); room > 0 && n.canSharePeerExchangeWithPeer(peer.id) {
-		adverts = append(adverts, n.onion.directory.newest(room, func(advert onionAdvert) bool { return !advert.Relay })...)
-	}
-	for _, advert := range adverts {
-		if advert.peerID != peer.id {
-			n.sendOrEnqueue(peer, advert.envelope())
-		}
-	}
 }
 
 // announceOnionAdvert re-signs this node's advert after a consent change and
