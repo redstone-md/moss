@@ -3,9 +3,10 @@ GO ?= go
 .PHONY: lint test test-fast test-race test-race-mesh soak memory-gate build-linux build-windows build-darwin site scope gateway signal clean
 
 # Formatting and vet, as the CI lint job runs them. gofmt only lists files, so
-# the target fails on any name it prints.
+# the target fails on any name it prints, and on a file gofmt cannot parse:
+# vet never reads one built for another system.
 lint:
-	@unformatted="$$(git ls-files '*.go' | xargs gofmt -l)"; \
+	@unformatted="$$(git ls-files '*.go' | xargs gofmt -l)" || { echo "gofmt could not read every file"; exit 1; }; \
 	if [ -n "$$unformatted" ]; then echo "gofmt -w needed:"; echo "$$unformatted"; exit 1; fi
 	$(GO) vet ./...
 
