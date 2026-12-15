@@ -16,6 +16,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  lint:
+    name: Lint (gofmt + vet)
+    runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Setup Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # Seconds, and independent of the test matrix: an unformatted file or
+      # a vet finding fails here instead of waiting for a reviewer.
+      - name: gofmt and go vet
+        run: make lint
+
   test:
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

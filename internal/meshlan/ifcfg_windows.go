@@ -6,8 +6,10 @@
 // Windows stack. The native path is iphlpapi (CreateUnicastIpAddressEntry),
 // which x/sys/windows does not expose; netsh is the stable, cgo-free
 // alternative that wireguard-go also falls back to in scripts. Two commands:
-//   netsh interface ip set address name="moss0" static 10.66.0.x 255.255.255.0
-//   netsh interface ip set interface "moss0" admin=enabled
+//
+//	netsh interface ip set address name="moss0" static 10.66.0.x 255.255.255.0
+//	netsh interface ip set interface "moss0" admin=enabled
+//
 // Both are run via exec.Command with split args (no shell), so the iface
 // name cannot inject.
 package meshlan
