@@ -40,6 +40,6 @@ func TestSessionCountsWhatArrives(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	t.Fatalf("a live session recorded zero arrivals; the counter is not wired, "+
+	t.Fatalf("a live session recorded zero arrivals; the counter is not wired, " +
 		"and the measurement it exists for would silently read as a dead path")
 }

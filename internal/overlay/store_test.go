@@ -126,9 +126,9 @@ func TestPutPrefersEvictingExpiredEntries(t *testing.T) {
 	now := time.Now()
 	s := NewStore(time.Minute, 2)
 	key := ChannelKey("c")
-	s.Put(key, id(0x01), nil, now)                      // expires at now+60s
-	s.Put(key, id(0x02), nil, now.Add(50*time.Second))  // expires at now+110s
-	s.Put(key, id(0x03), nil, now.Add(70*time.Second))  // 0x01 is dead by now
+	s.Put(key, id(0x01), nil, now)                     // expires at now+60s
+	s.Put(key, id(0x02), nil, now.Add(50*time.Second)) // expires at now+110s
+	s.Put(key, id(0x03), nil, now.Add(70*time.Second)) // 0x01 is dead by now
 
 	got := s.Get(key, now.Add(70*time.Second))
 	if len(got) != 2 {

@@ -58,7 +58,6 @@ func StreamDrops() uint64 {
 	return streamDrops.Load()
 }
 
-
 // StreamCapDrops reports how many inbound packets were discarded because the
 // session had reached maxInboundStreams and no receiving stream could be
 // created. Unlike StreamDrops (a full buffer on a live stream), these packets

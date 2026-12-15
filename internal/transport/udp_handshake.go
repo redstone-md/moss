@@ -9,6 +9,7 @@ import (
 
 	"github.com/flynn/noise"
 )
+
 // packetWorkers bounds the pool that off-loads per-datagram work from the
 // read loop. Fixed at 6: enough to spread distinct peers (hash-by-remote)
 // while each remote stays pinned to one worker (preserving handshake init→

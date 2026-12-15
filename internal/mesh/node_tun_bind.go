@@ -243,6 +243,7 @@ func RegisterPeerAddr(n *Node, peerID string, addr net.IP) error {
 	ip, _ := netip.AddrFromSlice(p4)
 	return v.(*tunBinding).table.AssignAddr(peerID, ip)
 }
+
 // AddTunRoute registers peerID as a routing candidate for prefix (e.g.
 // "192.168.50.0/24") on node's attached intranet: packets whose destination
 // falls inside prefix — and is not an assigned virtual IP — are routed to
