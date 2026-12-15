@@ -18,9 +18,6 @@ import (
 // onionDirectoryLimit bounds how many peers' onion adverts a node keeps.
 const onionDirectoryLimit = 4096
 
-// onionAdvertSnapshotCap bounds the adverts handed to a new peer at once.
-const onionAdvertSnapshotCap = 24
-
 // onionAdvert is a peer's signed statement of its onion role, the
 // gossip.OnionAdvert it floods: the key senders seal its layer for, whether
 // its owner consents to relay, which token issuer it redeems as a fast relay
@@ -248,26 +245,6 @@ func (n *Node) floodOnionAdvert(advert onionAdvert, excludePeerID string) {
 	n.sendToPeers(n.gossipTargets(key, excludePeerID, n.config.GossipSub.D), advert.envelope())
 }
 
-// sendOnionAdverts introduces a new peer to this node's advert and the
-// freshest ones it knows. Devices of one household share an IP and score
-// below the peer-exchange floor, yet each needs the relays to wait at and
-// route through; adverts carry no address. So every peer but a graylisted
-// one hears this node's advert and the relays', and only a peer the catalog
-// is shared with hears the rest.
-func (n *Node) sendOnionAdverts(peer *peerConn) {
-	if peer == nil || n.isPeerGraylisted(peer.id) {
-		return
-	}
-	n.sendOrEnqueue(peer, n.onion.localAdvert().envelope())
-	everyone := n.canSharePeerExchangeWithPeer(peer.id)
-	keep := func(advert onionAdvert) bool { return everyone || advert.Relay }
-	for _, advert := range n.onion.directory.newest(onionAdvertSnapshotCap, keep) {
-		if advert.peerID != peer.id {
-			n.sendOrEnqueue(peer, advert.envelope())
-		}
-	}
-}
-
 // announceOnionAdvert re-signs this node's advert after a consent change and
 // tells every peer.
 func (n *Node) announceOnionAdvert() {
@@ -298,32 +275,4 @@ func (a onionAdverts) operatorOf(id string) string {
 		return advert.operatorOf()
 	}
 	return onionAdvert{peerID: id}.operatorOf()
-}
-
-// consentingRelays lists the consenting relays in directory other than
-// this node and those skip names, in random order but relays this node
-// holds a session with first: such a relay learns nothing new from this
-// node's address.
-func (n *Node) consentingRelays(directory onionAdverts, skip func(id string, advert onionAdvert) bool) []string {
-	local := n.localPeerID()
-	var connected, others []string
-	for _, id := range directory.relays(func(id string, advert onionAdvert) bool { return id == local || skip(id, advert) }) {
-		if n.directPeerConnected(id) {
-			connected = append(connected, id)
-		} else {
-			others = append(others, id)
-		}
-	}
-	return slices.Concat(connected, others)
-}
-
-// pickMiddleRelays draws count consenting relays other than this node and
-// taken, the hops spread already holds, that spread keeps apart from every
-// hop, and with fastIssuer set only fast relays for its tokens.
-func (n *Node) pickMiddleRelays(spread *routeSpread, count int, taken []string, fastIssuer []byte) ([]string, error) {
-	local := n.localPeerID()
-	candidates := spread.directory.relays(func(id string, advert onionAdvert) bool {
-		return id == local || slices.Contains(taken, id) || (fastIssuer != nil && !advert.fastFor(fastIssuer))
-	})
-	return spread.pick(candidates, count)
 }
