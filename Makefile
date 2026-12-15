@@ -1,6 +1,13 @@
 GO ?= go
 
-.PHONY: test test-fast test-race test-race-mesh soak memory-gate build-linux build-windows build-darwin site scope gateway signal clean
+.PHONY: lint test test-fast test-race test-race-mesh soak memory-gate build-linux build-windows build-darwin site scope gateway signal clean
+
+# Formatting and vet, as the CI lint job runs them. gofmt only lists files, so
+# the target fails on any name it prints.
+lint:
+	@unformatted="$$(git ls-files '*.go' | xargs gofmt -l)"; \
+	if [ -n "$$unformatted" ]; then echo "gofmt -w needed:"; echo "$$unformatted"; exit 1; fi
+	$(GO) vet ./...
 
 test:
 	$(GO) test ./...
